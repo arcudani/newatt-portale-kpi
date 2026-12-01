@@ -27,8 +27,9 @@ perimetro = st.session_state.get("perimetro") or []
 st.markdown(branding.testata("Carica KPI", "Excel mensile «Dashboard KPI»", "", tema="newatt"),
             unsafe_allow_html=True)
 st.markdown(
-    "<div class='mg-dom'>Carica la «Dashboard KPI» del mese di una società. L'app legge solo il "
-    "foglio <b>DASHBOARD</b> (gli altri fogli, con i dati dei clienti, non vengono salvati); "
+    "<div class='mg-dom'>Carica la «Dashboard KPI» del mese di una società. L'app legge il "
+    "foglio <b>DASHBOARD</b> e i due fogli per agente <b>VENDITE</b> e <b>SWITCH OUT</b>; gli altri "
+    "fogli, compresi quelli con i dati dei clienti, non vengono letti né salvati; "
     "società e mese si ricavano dal titolo in alto, «KPI MONITORING GAZEL OTTOBRE 2026», e puoi "
     "correggerli prima di salvare. Ricaricare un mese già presente crea una nuova versione: "
     "nulla viene sovrascritto.</div>", unsafe_allow_html=True)
@@ -85,7 +86,7 @@ if file is not None:
             if imp.mese and (anno, mese) != (imp.anno, imp.mese):
                 st.warning(f"Il titolo dice «{ui_kpi.mese_lungo(imp.anno, imp.mese)}» ma hai scelto "
                            f"«{ui_kpi.mese_lungo(int(anno), mese)}».")
-            for avviso in imp.avvisi:
+            for avviso in [*imp.avvisi, *imp.avvisi_commerciali]:
                 st.warning(avviso)
             try:
                 gia = kpi_dati.versioni_esistenti(societa, int(anno), mese)
@@ -108,7 +109,7 @@ if file is not None:
                               "Competenza": ui_kpi.mese_lungo(r["anno_comp"], r["mese_comp"]),
                               "Rif.": m.rif})
             st.caption(f"{imp.n_valori} indicatori su {len(kc.MISURE)} con un valore · titolo letto: "
-                       f"«{imp.titolo or '—'}»")
+                       f"«{imp.titolo or '—'}» · {len(imp.commerciali)} dati commerciali")
             st.dataframe(pd.DataFrame(righe), hide_index=True, width="stretch", height=420)
             note = st.text_input("Nota (facoltativa)", key="kpi_up_note",
                                  placeholder="es. riemissione dopo correzione del churn")

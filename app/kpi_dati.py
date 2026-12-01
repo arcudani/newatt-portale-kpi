@@ -12,6 +12,7 @@ import pandas as pd
 import streamlit as st
 
 import db
+import kpi_commerciali as kx
 import kpi_import as ki
 
 BASE = "newatt"
@@ -94,8 +95,23 @@ def salva_obiettivi(societa: str, anno: int, scrivere: list, cancellare: list, u
     carica_obiettivi.clear()
 
 
+COLONNE_COMMERCIALI = ["societa", "anno", "mese", "caricamento_id", "caricato_il", "caricato_da",
+                       *kx.COLONNE]
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def carica_commerciali(societa: str) -> pd.DataFrame:
+    """Dati commerciali correnti di una società, tutti i mesi salvati."""
+    righe = db.query(
+        f"SELECT {', '.join(COLONNE_COMMERCIALI)} FROM public.kpi_commerciali_correnti "
+        "WHERE societa = %s ORDER BY anno, mese, foglio, ordine, posizione", (societa,), base=BASE)
+    df = pd.DataFrame(righe, columns=COLONNE_COMMERCIALI)
+    df["valore"] = pd.to_numeric(df["valore"], errors="coerce").astype(float)
+    return df
+
+
 def svuota_cache() -> None:
-    for f in (carica_valori, carica_caricamenti, carica_obiettivi):
+    for f in (carica_valori, carica_caricamenti, carica_obiettivi, carica_commerciali):
         f.clear()
 
 
@@ -124,6 +140,11 @@ def salva_caricamento(imp: ki.KPIImportato, societa: str, anno: int, mese: int,
                 "VALUES (%s, %s, %s, %s, %s, %s)",
                 [(cid, r["codice"], r["anno_comp"], r["mese_comp"], r["valore"], r["testo"])
                  for r in righe])
+            if imp.commerciali:      # stessa transazione: o tutto o niente
+                cur.executemany(
+                    f"INSERT INTO public.kpi_commerciali (caricamento_id, {', '.join(kx.COLONNE)}) "
+                    f"VALUES (%s, {', '.join(['%s'] * len(kx.COLONNE))})",
+                    [(cid, *(r[c] for c in kx.COLONNE)) for r in imp.commerciali])
     svuota_cache()
     return int(cid)
 

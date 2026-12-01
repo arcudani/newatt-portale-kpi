@@ -95,6 +95,9 @@ MODULI: list[Modulo] = [
     Modulo("moduli/utenti_accessi.py", "Utenti e accessi", ":material/manage_accounts:", "US",
            "Utenti, profili e società visibili; inviti di accesso via email",
            url_path="utenti", sezione=SEZ_ADMIN, ruoli=SOLO_ADMIN, wip=False),
+    Modulo("moduli/dati_commerciali.py", "Dati commerciali", ":material/storefront:", "DC",
+           "Vendite e switch out per agente, con Excel per foglio",
+           url_path="dati-commerciali", sezione=SEZ_ADMIN, ruoli=SOLO_ADMIN, wip=False),
     # ---------------- Business Plan Migliora (solo admin) ----------------
     Modulo("moduli/cruscotto.py", "Cruscotto Direzione", ":material/speed:", "V1",
            "Il piano sta tenendo? I KPI di primo livello di Migliora",

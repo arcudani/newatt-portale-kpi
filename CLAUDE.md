@@ -31,6 +31,11 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
   l'emergenza da riga di comando. Il Business Plan Migliora (viste V1-V11 +
   Catalogo, sotto) resta nel portale come sezione **solo admin**, nello stile Migliora, sui dati
   `bp_*` del progetto `bros-consulenza` (env `SUPABASE_DB_URL`).
+- **Dati commerciali** (Amministrazione, solo admin: `moduli/dati_commerciali.py` + `kpi_commerciali.py`,
+  funzioni pure): **solo** i fogli VENDITE e SWITCH OUT (scelta dell'utente, 01/12/2026) si salvano con
+  lo stesso caricamento dei KPI in `kpi_commerciali` (formato lungo, migrazione `kpi005`; per le analisi la
+  vista `kpi_commerciali_correnti`). La riga TOTALE è un blocco a parte. Gli altri fogli, compresi quelli con i
+  dati dei clienti (SWITCH OUT CON CAUS, CRM FORNITURE…), **non si leggono**. Un Excel per foglio + storico di tutti i mesi.
 - Test del portale: `test_kpi.py` (Excel DASHBOARD fittizio in `dati_prova.workbook_kpi`).
 
 ### Storia: Controllo BP Migliora

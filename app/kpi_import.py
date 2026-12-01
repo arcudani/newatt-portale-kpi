@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 import kpi_catalogo as kc
+import kpi_commerciali as kx
 
 FOGLIO = "DASHBOARD"
 MESI = ["GENNAIO", "FEBBRAIO", "MARZO", "APRILE", "MAGGIO", "GIUGNO", "LUGLIO", "AGOSTO",
@@ -51,6 +52,8 @@ class KPIImportato:
     non_numerici: list = field(default_factory=list)  # (codice, contenuto della cella)
     avvisi: list = field(default_factory=list)
     sha256: str = ""
+    commerciali: list = field(default_factory=list)         # righe di kpi_commerciali.leggi
+    avvisi_commerciali: list = field(default_factory=list)  # non bloccano i KPI
 
     @property
     def n_valori(self) -> int:
@@ -209,9 +212,11 @@ def leggi_dashboard(contenuto: bytes, nome_file: str = "") -> KPIImportato:
             f"{kc.PER_CODICE[c].etichetta} = {t}" for c, t in non_numerici)
             + ". Si salvano come «dato mancante»: correggi l'Excel e ricaricalo se servono.")
 
+    commerciali, avvisi_commerciali = kx.leggi(wb)
     return KPIImportato(societa=societa, anno=anno, mese=mese, titolo=titolo, valori=valori,
                         testi=testi, mancanti=mancanti, non_numerici=non_numerici,
-                        avvisi=avvisi, sha256=hashlib.sha256(contenuto).hexdigest())
+                        avvisi=avvisi, sha256=hashlib.sha256(contenuto).hexdigest(),
+                        commerciali=commerciali, avvisi_commerciali=avvisi_commerciali)
 
 
 def righe_da_salvare(imp: KPIImportato, anno: int, mese: int) -> list[dict]:
