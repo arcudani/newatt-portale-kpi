@@ -14,6 +14,8 @@ Natura (serve a ricavare il valore del singolo mese dai dati year-to-date):
   * flusso   cumulato da inizio anno: mese = YTD(m) - YTD(m-1)
   * stock    consistenza a fine periodo (PFN, liquidità, punti attivi)
   * rapporto percentuali, medie, durate: non si sottraggono
+  * stima    stima dell'intero anno (colonna LE, Latest Estimate, del foglio):
+             non è un dato da inizio anno, non si sottrae e non si riproporziona
 """
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ class Misura:
     etichetta: str            # come nel foglio (si confronta normalizzata)
     rif: str                  # "M" (mese del report) o "M-1" (mese precedente)
     unita: str                # "€", "%", "N.", "MWh", "mesi", "€/cliente"
-    natura: str               # "flusso" | "stock" | "rapporto"
+    natura: str               # "flusso" | "stock" | "rapporto" | "stima"
     prefisso: bool = False    # etichetta che continua con testo variabile
     alias: tuple = ()         # altre etichette accettate per la stessa misura
 
@@ -45,7 +47,7 @@ MISURE: list[Misura] = [
     Misura("INSOLUTO", "% INSOLUTO M-1", "M-1", "%", "rapporto", alias=("% INSOLUTO adj M-1",)),
     Misura("INSOLUTO_12M", "% INSOLUTO 12 MESI", "M-1", "%", "rapporto",
            alias=("% INSOLUTO 12 MESI adj",)),
-    Misura("PERDITE_CREDITI", "PERDITE SU CREDITI M-1", "M-1", "€", "flusso"),
+    Misura("PERDITE_CREDITI", "PERDITE SU CREDITI M-1", "M-1", "€", "stima"),
     # ---------------- Livello I · Vendite ----------------
     Misura("SALES_BP", "SALES/BP TOTALE M", "M", "%", "rapporto"),
     Misura("SALES_BP_EE", "SALES/BP ENERGIA ELETTRICA M", "M", "%", "rapporto"),
@@ -126,7 +128,8 @@ TESSERE: list[Tessera] = [
             definizione="Quota di fatturato non incassato al mese precedente; "
                         "nel dettaglio la media degli ultimi 12 mesi."),
     Tessera("PERDITE_CREDITI", "Perdite su crediti", 1, "Finanziario", ("PERDITE_CREDITI",),
-            definizione="Perdite e accantonamenti su crediti da inizio anno (M-1)."),
+            definizione="Perdite e accantonamenti su crediti: stima dell'intero anno "
+                        "(LE, Latest Estimate), non il dato da inizio anno."),
     Tessera("SALES_BP", "Sales/BP", 1, "Vendite", ("SALES_BP",),
             commodity={"Power": "SALES_BP_EE", "Gas": "SALES_BP_GAS"},
             definizione="Vendite da inizio anno rispetto all'obiettivo del business plan, "

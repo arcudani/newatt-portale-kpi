@@ -30,14 +30,15 @@ BASE = "newatt"
 
 
 def elenca() -> None:
-    rows = db.query("SELECT username, nome, ruolo, societa, attivo, password_hash IS NOT NULL "
-                    "FROM public.kpi_utenti ORDER BY username", base=BASE)
+    rows = db.query("SELECT u.username, u.nome, m.ruolo, m.societa, u.attivo, u.password_hash IS NOT NULL "
+                    "FROM public.kpi_utenti u LEFT JOIN public.kpi_utenti_moduli m "
+                    "ON m.username = u.username AND m.modulo = 'kpi' ORDER BY u.username", base=BASE)
     if not rows:
         print("Nessun utente. Creane uno: python imposta_pwd.py <Nome> --ruolo admin")
         return
     for u, nome, ruolo, societa, attivo, ha_pwd in rows:
-        perim = ", ".join(societa) if societa else "tutto il gruppo"
-        print(f"  {u:<14} {nome:<20} ruolo={ruolo:<10} società={perim:<28} attivo={attivo} "
+        perim = "nessun accesso KPI" if ruolo is None else ", ".join(societa) if societa else "tutto il gruppo"
+        print(f"  {u:<14} {nome:<20} ruolo={ruolo or '-':<10} società={perim:<28} attivo={attivo} "
               f"password={'impostata' if ha_pwd else 'MANCANTE'}")
 
 
@@ -56,16 +57,19 @@ def imposta(username: str, ruolo: str | None, societa: list[str] | None, nome: s
             esiste = conn.execute("SELECT 1 FROM public.kpi_utenti WHERE username = %s",
                                   (username,)).fetchone()
             if esiste:
-                conn.execute(
-                    "UPDATE public.kpi_utenti SET password_hash = %s, "
-                    "ruolo = coalesce(%s, ruolo), societa = coalesce(%s, societa), "
-                    "nome = coalesce(%s, nome) WHERE username = %s",
-                    (h, ruolo, societa, nome, username))
+                conn.execute("UPDATE public.kpi_utenti SET password_hash = %s, nome = coalesce(%s, nome) "
+                             "WHERE username = %s", (h, nome, username))
             else:
+                conn.execute("INSERT INTO public.kpi_utenti (username, nome, password_hash) VALUES (%s, %s, %s)",
+                             (username, nome or username, h))
+            # accesso al modulo KPI: si tocca solo se chiesto, o per un utente nuovo
+            # (gli altri moduli e l'amministratore di gruppo: pagina «Utenti e accessi»)
+            if ruolo or societa is not None or not esiste:
                 conn.execute(
-                    "INSERT INTO public.kpi_utenti (username, nome, password_hash, ruolo, societa) "
-                    "VALUES (%s, %s, %s, %s, %s)",
-                    (username, nome or username, h, ruolo or "lettore", societa or []))
+                    "INSERT INTO public.kpi_utenti_moduli (username, modulo, ruolo, societa) "
+                    "VALUES (%s, 'kpi', %s, %s) ON CONFLICT (username, modulo) DO UPDATE SET "
+                    "ruolo = coalesce(%s, kpi_utenti_moduli.ruolo), societa = coalesce(%s, kpi_utenti_moduli.societa)",
+                    (username, ruolo or "lettore", societa or [], ruolo, societa))
     print(f"OK: password di {username} impostata.")
     elenca()
     return 0

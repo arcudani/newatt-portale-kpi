@@ -31,6 +31,13 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
   l'emergenza da riga di comando. Il Business Plan Migliora (viste V1-V11 +
   Catalogo, sotto) resta nel portale come sezione **solo admin**, nello stile Migliora, sui dati
   `bp_*` del progetto `bros-consulenza` (env `SUPABASE_DB_URL`).
+- **Moduli e pagina iniziale**: dopo il login si atterra su `moduli/home.py` (`ui_home.py`: logo NeWatt e moduli
+  «satellite»). I moduli stanno in `moduli_portale.py` (KPI online, Credito in arrivo). Profilazione **per modulo**
+  in `kpi_utenti_moduli` (migrazione `kpi006`): una riga = modulo abilitato, con ruolo e società (vuoto = tutto il
+  gruppo); **nessuna riga = nessun accesso, mai un ruolo di ripiego**. `kpi_utenti.admin_gruppo` gestisce «Utenti e
+  accessi», fuori dai moduli. Le pagine non permesse **non si registrano** (`registro_moduli.moduli_visibili`); ruolo e
+  società si rileggono dal DB a ogni giro (cache 1'), mai dalla sessione. `kpi_utenti.ruolo/societa` non comandano più.
+- **BP Migliora ritirato** (01/12/2026): `registro_moduli.BP_ATTIVO = False`, codice e dati conservati.
 - **Dati commerciali** (Amministrazione, solo admin: `moduli/dati_commerciali.py` + `kpi_commerciali.py`,
   funzioni pure): **solo** i fogli VENDITE e SWITCH OUT (scelta dell'utente, 01/12/2026) si salvano con
   lo stesso caricamento dei KPI in `kpi_commerciali` (formato lungo, migrazione `kpi005`; per le analisi la

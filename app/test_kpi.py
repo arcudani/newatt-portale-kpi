@@ -103,6 +103,32 @@ def _con_etichette(nomi: dict, in_piu: tuple = ()) -> bytes:
     return out.getvalue()
 
 
+def test_perdite_su_crediti_stima_annua():
+    """Il foglio riporta la stima dell'anno (LE): mai «da inizio anno», mai il
+    solo mese, obiettivo annuo intero."""
+    t = kc.PER_TESSERA["PERDITE_CREDITI"]
+    att = {"PERDITE_CREDITI": (-300_000.0, "", 2026, 9)}
+    prec = {"PERDITE_CREDITI": (-250_000.0, "", 2026, 8)}
+    vm = ui_kpi.modello(t, att, prec, [-250_000.0, -300_000.0])
+    tutto = " ".join([vm["rif"], vm["label_stato"], *vm["note"]])
+    assert vm["rif"] == "stima dell'intero anno 2026" and vm["label_stato"] == "Stima", tutto
+    assert "da inizio anno" not in tutto and "Nel solo mese" not in tutto and "YTD" not in tutto
+    assert "▼" in vm["delta"][0] and vm["delta"][1] == "cattivo" and "-20,0%" in vm["delta"][0], vm["delta"]
+    # obiettivo annuo intero: -300 contro -280 è mancato; in proporzione (-210) lo sarebbe comunque,
+    # quindi si prova anche -320, che riproporzionato (-240) risulterebbe mancato
+    for ob, stato in ((-280_000.0, "crit"), (-320_000.0, "ok")):
+        vm = ui_kpi.modello(t, att, {}, [], obiettivo=(1, ob, None))
+        assert vm["stato"] == stato and "(a settembre" not in " ".join(vm["note"]), (ob, vm["stato"])
+    # gli altri flussi restano da inizio anno
+    vm = ui_kpi.modello(kc.PER_TESSERA["EBITDA"], {"EBITDA": (9.0, "", 2026, 9)}, {"EBITDA": (8.0, "", 2026, 8)}, [])
+    assert "da inizio anno" in vm["rif"] and "Nel solo mese di settembre" in vm["note"][0]
+    assert ui_kpi._serie(dp.valori_kpi_df(), t, 2026, 10)[-2:] == [
+        dp.valori_kpi_prova(0.9)["PERDITE_CREDITI"], dp.valori_kpi_prova()["PERDITE_CREDITI"]], "valori non sottratti"
+    tab = ui_kpi.tabella_storico(dp.valori_kpi_df(), 1).set_index("KPI")
+    assert tab.loc["PERDITE SU CREDITI M-1", "Rif."] == "stima anno"
+    print("OK - perdite su crediti: stima dell'intero anno, obiettivo annuo intero, nessun valore mensile")
+
+
 def test_insoluto_con_e_senza_adj():
     atteso = ki.leggi_dashboard(_con_etichette({}), "x.xlsx").valori
     adj = {"% INSOLUTO M-1": "% INSOLUTO adj M-1", "% INSOLUTO 12 MESI": "% INSOLUTO 12 MESI adj"}
@@ -153,16 +179,16 @@ def test_modello_riquadri():
 
 
 def test_registro_portale():
-    assert registro_moduli.url_di(registro_moduli.PER_CODICE["G0"]) == "/"
+    assert registro_moduli.url_di(registro_moduli.PER_CODICE["G0"]) == "/panoramica"
     lettore = {m.codice for m in registro_moduli.moduli_visibili("lettore", ["gazel"])}
-    assert lettore == {"G0", "GZ", "GZ2"}, "il lettore Gazel vede panoramica e i 2 livelli di Gazel"
+    assert lettore == {"HM", "G0", "GZ", "GZ2"}, "il lettore Gazel vede panoramica e i 2 livelli di Gazel"
     caric = {m.codice for m in registro_moduli.moduli_visibili("caricatore", kc.ORDINE_SOCIETA)}
     assert {"UP", "OB", "LG", "LG2", "GZ", "GZ2", "MG", "MG2"} <= caric and not any(m.startswith("V") for m in caric)
     admin = {m.codice for m in registro_moduli.moduli_visibili("admin", kc.ORDINE_SOCIETA)}
-    assert {"V1", "V11", "CAT", "UP"} <= admin, "il BP Migliora è degli admin"
+    assert {"UP", "OB", "DC"} <= admin and not admin & {"V1", "V11", "CAT", "US"}, "BP ritirato, utenti al gruppo"
     assert all(m.url_path for m in registro_moduli.MODULI if not m.default)
     print("OK - registro: panoramica di atterraggio, società per perimetro, carica per "
-          "admin/caricatori, BP Migliora solo admin")
+          "admin/caricatori, BP Migliora ritirato")
 
 
 def _portale(pagina: str, ruolo: str = "admin", perimetro=None, valori=None, stato=None,
@@ -177,6 +203,8 @@ def _portale(pagina: str, ruolo: str = "admin", perimetro=None, valori=None, sta
     kpi_dati.carica_obiettivi = lambda s: ob[ob["societa"] == s]
     auth.require_login = lambda: "Tester"
     auth.ruolo = lambda u: ruolo
+    auth.moduli = lambda u: ["kpi"]
+    auth.admin_gruppo = lambda u: True
     auth.perimetro = lambda u: perimetro
     kpi_dati.carica_valori = lambda s: df[df["societa"] == s] if not df.empty else df
     kpi_dati.carica_caricamenti = lambda s=None: dp.caricamenti_prova()
@@ -283,7 +311,7 @@ def test_perimetro_e_ruoli_nella_shell():
     at = _portale("moduli/gruppo.py", ruolo="lettore", perimetro=["gazel"])
     assert not at.exception, [str(e.value)[:300] for e in at.exception]
     titoli = {m.titolo for m in registro_moduli.moduli_visibili("lettore", ["gazel"])}
-    assert titoli == {"Panoramica gruppo", "Livello I", "Livello II"}, titoli
+    assert titoli == {"Tutti i moduli", "Panoramica gruppo", "Livello I", "Livello II"}, titoli
     assert len(re.findall(r"class='mg-k[ ']", _testo(at))) == 4, "solo la fascia Gazel"
     print("OK - shell: il lettore Gazel ha in menu solo panoramica e Gazel")
 
@@ -292,6 +320,7 @@ if __name__ == "__main__":
     test_lettura_dashboard()
     test_competenza_e_righe()
     test_errori_per_chi_carica()
+    test_perdite_su_crediti_stima_annua()
     test_insoluto_con_e_senza_adj()
     test_etichetta_vuota_non_ruba()
     test_modello_riquadri()

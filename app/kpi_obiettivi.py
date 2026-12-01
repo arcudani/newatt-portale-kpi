@@ -36,8 +36,8 @@ def _vuoto(v) -> bool:
 
 def obiettivo_al_mese(obiettivo: float, natura: str, mese_comp: int) -> float:
     """Obiettivo da confrontare con il valore del report: per i flussi YTD
-    la quota dei mesi trascorsi (ottobre = 10/12), per stock e rapporti
-    l'obiettivo così com'è."""
+    la quota dei mesi trascorsi (ottobre = 10/12), per stock, rapporti e
+    stime dell'intero anno l'obiettivo così com'è."""
     return obiettivo * mese_comp / 12 if natura == "flusso" else obiettivo
 
 

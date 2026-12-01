@@ -20,12 +20,13 @@ SCADE = dt.datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 
 
 def test_validazioni_e_perimetro():
-    ok = utenti.valida_nuovo("MarioRossi", "Mario Rossi", "mario@gazel.it", "lettore", False,
-                             ["gazel"], ["Daniele"])
-    assert ok == []
-    err = utenti.valida_nuovo("mario rossi", "", "mario@", "boh", False, [], [])
+    kpi_gazel = {"kpi": {"ruolo": "lettore", "societa": ["gazel"]}}
+    assert utenti.valida_nuovo("MarioRossi", "Mario Rossi", "mario@gazel.it", kpi_gazel, False, ["Daniele"]) == []
+    err = utenti.valida_nuovo("mario rossi", "", "mario@", {"kpi": {"ruolo": "boh", "societa": []}}, False, [])
     assert len(err) == 5, err
-    assert "esiste già" in utenti.valida_nuovo("daniele", "D", "d@x.it", "admin", True, [], ["Daniele"])[0]
+    assert "esiste già" in utenti.valida_nuovo("daniele", "D", "d@x.it", kpi_gazel, False, ["Daniele"])[0]
+    assert "almeno un modulo" in utenti.valida_nuovo("Mario", "M", "m@x.it", {}, False, [])[0]
+    assert utenti.valida_nuovo("Mario", "M", "m@x.it", {}, True, []) == [], "solo amministratore di gruppo: ammesso"
     # perimetro: tutte le società = vuoto in DB (tutto il gruppo, anche future)
     assert utenti.normalizza_societa(["migliora", "gazel", "lifegate"]) == []
     assert utenti.normalizza_societa(["migliora", "gazel"]) == ["gazel", "migliora"]
@@ -46,15 +47,18 @@ def test_token_ed_email():
     assert t1 != t2 and len(t1) >= 40 and h1 == utenti.hash_token(t1) and t1 not in h1
     link = utenti.link_invito(t1, "https://portale.example/")
     assert link == f"https://portale.example/?invito={t1}"
-    oggetto, testo, html = utenti.email_invito("Mario Rossi", "MarioRossi", "lettore", ["gazel"],
-                                               link, SCADE, "https://portale.example")
+    oggetto, testo, html = utenti.email_invito(
+        "Mario Rossi", "MarioRossi", {"kpi": {"ruolo": "lettore", "societa": ["gazel"]},
+                                      "credito": {"ruolo": "admin", "societa": []}},
+        True, link, SCADE, "https://portale.example")
     assert "il tuo accesso" in oggetto
-    for x in ("Ciao Mario", "Username: MarioRossi", "Società visibili: Gazel", "Lettore", link,
+    for x in ("Ciao Mario", "Username: MarioRossi", "KPI: Lettore · Gazel", "Credito: Amministratore · Tutto il gruppo",
+              "Utenti e accessi: Amministratore di gruppo", link,
               "01/12/2026", "https://portale.example"):
         assert x in testo, x
     assert "password" in testo.lower() and "Primavera" not in testo   # nessuna password nell'email
     assert link in html and "Scegli la password" in html
-    assert "reimposta" in utenti.email_invito("M", "M", "admin", [], link, SCADE, "u", True)[0]
+    assert "reimposta" in utenti.email_invito("M", "M", {}, False, link, SCADE, "u", True)[0]
     # stato dell'accesso
     adesso = dt.datetime(2026, 11, 25, tzinfo=UTC)
     aperto = {"scade_il": SCADE, "usato_il": None, "annullato": False, "email_inviata": True}
@@ -67,12 +71,12 @@ def test_token_ed_email():
 
 
 def _righe():
-    return [{"username": "Daniele", "nome": "Daniele Arculeo", "email": "", "ruolo": "admin",
-             "societa": [], "attivo": True, "ha_password": True, "created_at": None,
+    return [{"username": "Daniele", "nome": "Dario Esempio", "email": "", "admin_gruppo": True,
+             "moduli": {"kpi": {"ruolo": "admin", "societa": []}}, "attivo": True, "ha_password": True, "created_at": None,
              "scade_il": None, "usato_il": None, "annullato": None, "email_inviata": None,
              "invito_il": None},
-            {"username": "Lucia", "nome": "Lucia Bianchi", "email": "lucia@gazel.it", "ruolo": "lettore",
-             "societa": ["gazel"], "attivo": True, "ha_password": False, "created_at": None,
+            {"username": "Lucia", "nome": "Lucia Bianchi", "email": "lucia@gazel.it", "admin_gruppo": False,
+             "moduli": {"kpi": {"ruolo": "lettore", "societa": ["gazel"]}}, "attivo": True, "ha_password": False, "created_at": None,
              "scade_il": SCADE, "usato_il": None, "annullato": False, "email_inviata": True,
              "invito_il": None}]
 
@@ -87,6 +91,8 @@ def _pagina_utenti(ruolo: str = "admin", azioni=None):
             config.smtp_key)
     auth.require_login = lambda: "Daniele"
     auth.ruolo = lambda u: ruolo
+    auth.moduli = lambda u: ["kpi"]
+    auth.admin_gruppo = lambda u: True
     auth.perimetro = lambda u: ["lifegate", "gazel", "migliora"]
     utenti.elenco = _righe
     utenti.crea_utente = lambda *a: (creati.append(a), ("tok123", SCADE))[1]
@@ -120,27 +126,40 @@ def test_pagina_utenti():
     testo = " ".join(str(m.value) for m in at.markdown)
     assert "Utenti e accessi" in testo and "Nuovo utente" in testo and "Nuovo link di accesso" in testo
 
+    def crea_base(at):
+        at.text_input(key="ut_nome").set_value("Mario Rossi")
+        at.text_input(key="ut_username").set_value("MarioRossi")
+        at.text_input(key="ut_email").set_value("mario@gazel.it")
+
     def crea(at):
         at.text_input(key="ut_nome").set_value("Mario Rossi")
         at.text_input(key="ut_username").set_value("MarioRossi")
         at.text_input(key="ut_email").set_value("mario@gazel.it")
-        at.toggle(key="ut_tutto").set_value(False)
+        assert not at.toggle(key="ut_on_kpi").value and not at.toggle(key="ut_on_credito").value, "parte da zero"
+        at.toggle(key="ut_on_kpi").set_value(True)
         at.run()
-        at.multiselect(key="ut_societa").set_value(["gazel"])
+        at.multiselect(key="ut_societa_kpi").set_value(["gazel"])
         at.run()
         at.button(key="ut_crea").click()
 
     at, creati, inviati = _pagina_utenti(azioni=crea)
     assert not at.exception, [str(e.value)[:300] for e in at.exception]
-    assert creati and creati[0][:5] == ("MarioRossi", "Mario Rossi", "mario@gazel.it", "lettore", ["gazel"])
+    assert creati and creati[0][:5] == ("MarioRossi", "Mario Rossi", "mario@gazel.it",
+                                        {"kpi": {"ruolo": "lettore", "societa": ["gazel"]}}, False)
     assert inviati and inviati[0][0] == "mario@gazel.it" and "?invito=tok123" in inviati[0][2]
-    assert "Società visibili: Gazel" in inviati[0][2]
+    assert "KPI: Lettore · Gazel" in inviati[0][2] and "Credito" not in inviati[0][2]
     assert any("creato" in str(s.value) and "Email inviata" in str(s.value) for s in at.success)
 
-    # solo gli amministratori vedono la pagina
-    import registro_moduli
-    for r, vede in (("admin", True), ("caricatore", False), ("lettore", False)):
-        assert ("US" in {m.codice for m in registro_moduli.moduli_visibili(r, ["gazel"])}) is vede
+    # abilitato ma senza società: non si crea nulla (mai «tutto il gruppo» per dimenticanza)
+    def senza_societa(at):
+        crea_base(at)
+        at.toggle(key="ut_on_kpi").set_value(True)
+        at.run()
+        at.button(key="ut_crea").click()
+    at, creati, _ = _pagina_utenti(azioni=senza_societa)
+    assert not creati and any("scegli almeno una società" in str(e.value) for e in at.error)
+    t = at.dataframe[0].value if at.dataframe else None
+    assert t is None or "KPI" in t.columns
     print("OK - pagina Utenti e accessi: creazione con perimetro Gazel e invio dell'email con il link")
 
 

@@ -190,6 +190,8 @@ def _pagina(df, perimetro=None, ruolo="admin"):
     viste = []
     auth.require_login = lambda: "Tester"
     auth.ruolo = lambda u: ruolo
+    auth.moduli = lambda u: ["kpi"]
+    auth.admin_gruppo = lambda u: True
     auth.perimetro = lambda u: perimetro or kc.ORDINE_SOCIETA
     kpi_dati.carica_commerciali = lambda s: (viste.append(s), df[df["societa"] == s])[1]
     # la panoramica di atterraggio non deve toccare il DB
@@ -221,7 +223,7 @@ def test_pagina():
     vuota, _ = _pagina(df, perimetro=["lifegate"])
     assert not vuota.exception and "Ancora nessun dato commerciale" in " ".join(str(m.value) for m in vuota.markdown)
     m = registro_moduli.PER_CODICE["DC"]
-    assert m.sezione == registro_moduli.SEZ_ADMIN == registro_moduli.PER_CODICE["US"].sezione
+    assert m.sezione == registro_moduli.SEZ_ADMIN and m.area == "kpi"
     for r in ("admin", "caricatore", "lettore"):
         assert ("DC" in {x.codice for x in registro_moduli.moduli_visibili(r, ["gazel"])}) is (r == "admin")
     print("OK - pagina: due schede, quattro Excel, perimetro rispettato, solo amministratori")

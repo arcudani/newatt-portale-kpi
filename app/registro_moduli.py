@@ -3,17 +3,19 @@ Registro delle viste del Portale KPI NeWatt — aggiungere una vista = 1 file
 in moduli\\ + 1 riga qui (stesso pattern di Bros_ERP e Gas_Monitor).
 
 Sezioni della sidebar:
-  * Gruppo NeWatt      — panoramica delle tre società (pagina di atterraggio);
+  * (senza titolo)     — «Tutti i moduli»: la pagina iniziale a satelliti;
+  * Gruppo NeWatt      — panoramica delle tre società (ingresso del modulo KPI);
   * LifeGate Energy / Gazel / Migliora — una sezione per società con due
                          voci, «Livello I» e «Livello II» del foglio
                          DASHBOARD, con colori e logo della società;
                          visibili solo alle società del perimetro dell'utente;
   * Dati               — caricamento dell'Excel mensile e obiettivi dei KPI
                          (admin, caricatore: Daniele e Virginia);
-  * Amministrazione    — utenti, profili e società visibili, inviti via
-                         email (solo admin);
+  * Amministrazione    — dati commerciali (solo admin del modulo KPI);
+  * fuori dal menu     — utenti e accessi, dalla pagina iniziale (solo
+                         amministratori di gruppo);
   * Business Plan Migliora · 3″ / 30″ / 300″ — il Controllo BP Migliora
-                         (viste V1-V11 + Catalogo), riservato agli admin.
+                         (viste V1-V11 + Catalogo): RITIRATO, vedi BP_ATTIVO.
 
 Ogni vista è uno script-pagina Streamlit: codice top-level, NIENTE
 st.set_page_config / login / CSS di base (li fa la shell app.py). Utente,
@@ -32,6 +34,7 @@ TUTTI = ("admin", "caricatore", "lettore")
 CARICANO = ("admin", "caricatore")
 SOLO_ADMIN = ("admin",)
 
+SEZ_HOME = ""                 # senza titolo: la voce «Tutti i moduli» in cima
 SEZ_GRUPPO = "Gruppo NeWatt"
 SEZ_DATI = "Dati"
 SEZ_ADMIN = "Amministrazione"
@@ -39,6 +42,9 @@ SEZ_L3 = "BP Migliora · 3 secondi"
 SEZ_L30 = "BP Migliora · 30 secondi"
 SEZ_L300 = "BP Migliora · 300 secondi"
 SEZIONI_BP = (SEZ_L3, SEZ_L30, SEZ_L300)
+# Business Plan Migliora ritirato dal portale (01/12/2026): pagine non registrate
+# per nessuno. Codice e dati restano; True (nei test) le riaccende.
+BP_ATTIVO = False
 
 
 @dataclass(frozen=True)
@@ -56,6 +62,9 @@ class Modulo:
     wip: bool = True          # Work in Progress: etichetta «WIP» accanto alla voce del menu
     societa: Optional[str] = None   # dashboard di una società: visibile solo nel perimetro
     livello: Optional[int] = None   # 1 o 2: livello del foglio DASHBOARD mostrato
+    area: str = "kpi"               # modulo del portale (moduli_portale) o "gruppo"
+    solo_gruppo: bool = False       # riservata agli amministratori di gruppo
+    nascosta: bool = False          # raggiungibile ma fuori dal menu laterale
 
     @property
     def bp(self) -> bool:
@@ -63,10 +72,14 @@ class Modulo:
 
 
 MODULI: list[Modulo] = [
+    # ---------------- Fuori dai moduli ----------------
+    Modulo("moduli/home.py", "Tutti i moduli", ":material/apps:", "HM",
+           "Pagina iniziale: i moduli del portale", sezione=SEZ_HOME, default=True, wip=False,
+           area="gruppo"),
     # ---------------- Portale KPI del gruppo ----------------
     Modulo("moduli/gruppo.py", "Panoramica gruppo", ":material/hub:", "G0",
            "Le società del gruppo NeWatt in un colpo d'occhio",
-           sezione=SEZ_GRUPPO, default=True, wip=False),
+           url_path="panoramica", sezione=SEZ_GRUPPO, wip=False),
     # una sezione per società, due voci: Livello I (url storico, es. /gazel) e Livello II
     Modulo("moduli/kpi_lifegate.py", "Livello I", ":material/looks_one:", "LG",
            "KPI di Livello I di LifeGate Energy", url_path="lifegate",
@@ -93,8 +106,9 @@ MODULI: list[Modulo] = [
            "Soglie obiettivo del semaforo per ogni KPI e società",
            url_path="obiettivi", sezione=SEZ_DATI, ruoli=CARICANO, wip=False),
     Modulo("moduli/utenti_accessi.py", "Utenti e accessi", ":material/manage_accounts:", "US",
-           "Utenti, profili e società visibili; inviti di accesso via email",
-           url_path="utenti", sezione=SEZ_ADMIN, ruoli=SOLO_ADMIN, wip=False),
+           "Utenti, moduli, profili e società; inviti di accesso via email",
+           url_path="utenti", sezione=SEZ_HOME, wip=False, area="gruppo", solo_gruppo=True,
+           nascosta=True),
     Modulo("moduli/dati_commerciali.py", "Dati commerciali", ":material/storefront:", "DC",
            "Vendite e switch out per agente, con Excel per foglio",
            url_path="dati-commerciali", sezione=SEZ_ADMIN, ruoli=SOLO_ADMIN, wip=False),
@@ -140,6 +154,7 @@ PER_CODICE = {m.codice: m for m in MODULI}
 PER_SOCIETA = {m.societa: m for m in MODULI if m.societa and m.livello == 1}   # atterraggio
 PER_SOCIETA_LIVELLO = {(m.societa, m.livello): m for m in MODULI if m.societa}
 URL_BP = {m.url_path for m in MODULI if m.bp}
+URL_PIENE = {"" if m.default else m.url_path for m in MODULI if m.area == "gruppo"}   # senza menu laterale
 
 
 def url_di(m: Modulo) -> str:
@@ -148,11 +163,15 @@ def url_di(m: Modulo) -> str:
     return "/" + (m.url_path or Path(m.file).stem)
 
 
-def moduli_visibili(ruolo: str, perimetro: Optional[list] = None) -> list[Modulo]:
-    """Viste del ruolo; le dashboard di società solo se nel perimetro
-    (perimetro None = nessun filtro, usato prima del login)."""
-    return [m for m in MODULI if ruolo in m.ruoli
-            and (m.societa is None or perimetro is None or m.societa in perimetro)]
+def moduli_visibili(ruolo: str, perimetro: Optional[list] = None, gruppo: bool = False) -> list[Modulo]:
+    """Pagine a cui l'utente può accedere (le altre non si registrano proprio):
+    quelle del modulo KPI per il suo profilo KPI (ruolo vuoto = nessuna), le
+    dashboard di società solo nel perimetro (None = nessun filtro, prima del
+    login); la pagina iniziale sempre; utenti e accessi solo con gruppo=True."""
+    return [m for m in MODULI
+            if (m.area == "gruppo" and (gruppo or not m.solo_gruppo))
+            or (m.area == "kpi" and ruolo in m.ruoli and (BP_ATTIVO or not m.bp)
+                and (m.societa is None or perimetro is None or m.societa in perimetro))]
 
 
 def css_wip() -> str:
@@ -160,7 +179,8 @@ def css_wip() -> str:
     lavorazione (Modulo.wip). Via CSS sull'href della voce, così il titolo
     della pagina resta pulito."""
     selettori = ", ".join(f'[data-testid="stSidebarNav"] a[href$="{url_di(m)}"]::after'
-                          for m in MODULI if m.wip and m.attivo and not m.default)
+                          for m in MODULI if m.wip and m.attivo and not m.default
+                          and (BP_ATTIVO or not m.bp))
     if not selettori:
         return ""
     return ("<style>" + selettori + " { content:'WIP'; margin-left:auto; padding:1px 7px; "
@@ -169,15 +189,18 @@ def css_wip() -> str:
             "letter-spacing:.06em; flex:none; }</style>")
 
 
-def build_navigation(ruolo: str, perimetro: Optional[list] = None) -> dict[str, list]:
+def build_navigation(ruolo: str, perimetro: Optional[list] = None,
+                     gruppo: bool = False) -> dict[str, list]:
     """Argomento di st.navigation: {sezione: [st.Page, ...]}.
-    Ruolo vuoto (prima del login) = vista del lettore, senza filtro di
-    perimetro: la nav nascosta deve conoscere tutte le pagine perché un URL
-    profondo sopravviva al login."""
+    Prima del login si chiama con ruolo "admin" e gruppo=True (nav nascosta,
+    pagine mai eseguite): deve conoscere tutte le pagine perché un URL profondo
+    sopravviva al login. Ruolo vuoto = nessuna pagina del modulo KPI."""
     sezioni: dict[str, list] = {}
-    for m in moduli_visibili(ruolo or "lettore", perimetro):
+    for m in moduli_visibili(ruolo, perimetro, gruppo):
         titolo = m.titolo if m.attivo else f"{m.titolo} · in arrivo"
         kwargs = dict(title=titolo, icon=m.icona, default=m.default)
+        if m.nascosta:
+            kwargs["visibility"] = "hidden"
         if m.url_path:
             kwargs["url_path"] = m.url_path
         sezioni.setdefault(m.sezione, []).append(st.Page(m.file, **kwargs))

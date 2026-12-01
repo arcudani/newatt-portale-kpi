@@ -193,6 +193,8 @@ def test_catalogo_coerente():
 
 
 def test_registro_ruoli():
+    assert not any(m.bp for m in registro_moduli.moduli_visibili("admin", None, True)), "BP ritirato dal portale"
+    registro_moduli.BP_ATTIVO = True
     bp = {m.codice for m in registro_moduli.MODULI if m.bp}
     assert bp == {f"V{i}" for i in range(1, 12)} | {"CAT"}
     admin = {m.codice for m in registro_moduli.moduli_visibili("admin")}

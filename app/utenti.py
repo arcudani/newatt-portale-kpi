@@ -1,6 +1,9 @@
 """
-Utenti del Portale KPI NeWatt: creazione, profilo (ruolo + società visibili),
-inviti di accesso via email.
+Utenti del portale NeWatt: creazione, profilazione per modulo (profilo e
+società in ogni modulo, tabella kpi_utenti_moduli), inviti di accesso via email.
+
+`moduli` = {codice modulo: {"ruolo": …, "societa": […]}}; modulo assente =
+nessun accesso.
 
 Flusso: l'amministratore crea l'utente (pagina «Utenti e accessi») → l'utente
 nasce SENZA password → riceve un'email con il suo username, le società che
@@ -30,13 +33,15 @@ import bcrypt
 import config
 import db
 import kpi_catalogo as kc
+import moduli_portale as mp
 
 BASE = "newatt"
 RUOLI = ("lettore", "caricatore", "admin")
+NOME_RUOLO = {"lettore": "Lettore", "caricatore": "Caricatore", "admin": "Amministratore"}
 DESCRIZIONE_RUOLO = {
-    "lettore": "Lettore — consulta i cruscotti delle società assegnate",
-    "caricatore": "Caricatore — carica l'Excel mensile e imposta gli obiettivi",
-    "admin": "Amministratore — tutto, compresi utenti e BP Migliora",
+    "lettore": "Lettore — consulta il modulo per le società assegnate",
+    "caricatore": "Caricatore — carica i dati e imposta gli obiettivi",
+    "admin": "Amministratore — tutto, dentro il modulo",
 }
 GIORNI_VALIDITA = 7
 ROMA = ZoneInfo("Europe/Rome")
@@ -68,8 +73,29 @@ def normalizza_societa(societa) -> list[str]:
     return [] if len(scelte) == len(kc.ORDINE_SOCIETA) else scelte
 
 
-def valida_nuovo(username: str, nome: str, email: str, ruolo: str, tutto_gruppo: bool,
-                 societa, esistenti) -> list[str]:
+def testo_moduli(moduli: dict, admin_gruppo: bool = False) -> list[tuple[str, str]]:
+    """[(modulo, «Lettore · Gazel»)] per email e riepiloghi."""
+    out = [(mp.PER_CODICE[c].nome, f"{NOME_RUOLO[moduli[c]['ruolo']]} · {testo_perimetro(moduli[c]['societa'])}")
+           for c in mp.CODICI if c in (moduli or {})]
+    return out + ([("Utenti e accessi", "Amministratore di gruppo")] if admin_gruppo else [])
+
+
+def valida_moduli(moduli: dict) -> list[str]:
+    err = []
+    for c, acc in (moduli or {}).items():
+        if c not in mp.PER_CODICE:
+            err.append(f"Modulo sconosciuto: {c}.")
+            continue
+        if acc.get("ruolo") not in RUOLI:
+            err.append(f"Modulo {mp.PER_CODICE[c].nome}: scegli un profilo.")
+        # elenco vuoto = errore, MAI «tutto il gruppo»: chi dimentica di scegliere non apre tutto
+        if not acc.get("societa") or [s for s in acc["societa"] if s not in kc.SOCIETA]:
+            err.append(f"Modulo {mp.PER_CODICE[c].nome}: scegli almeno una società (o «Tutto il gruppo»).")
+    return err
+
+
+def valida_nuovo(username: str, nome: str, email: str, moduli: dict, admin_gruppo: bool,
+                 esistenti) -> list[str]:
     """Errori (in italiano, per chi compila il modulo) sul nuovo utente."""
     err = []
     u = (username or "").strip()
@@ -82,11 +108,9 @@ def valida_nuovo(username: str, nome: str, email: str, ruolo: str, tutto_gruppo:
         err.append("Scrivi nome e cognome.")
     if not _RE_EMAIL.match((email or "").strip()):
         err.append("Email non valida: serve per mandare il link di accesso.")
-    if ruolo not in RUOLI:
-        err.append("Scegli un ruolo.")
-    if not tutto_gruppo and not [s for s in (societa or []) if s in kc.SOCIETA]:
-        err.append("Scegli almeno una società (o «Tutto il gruppo»).")
-    return err
+    if not moduli and not admin_gruppo:
+        err.append("Abilita almeno un modulo.")
+    return err + valida_moduli(moduli)
 
 
 def valida_password(pwd: str, conferma: str, username: str = "") -> list[str]:
@@ -116,45 +140,43 @@ def link_invito(token: str, base_url: Optional[str] = None) -> str:
     return f"{(base_url or config.portale_url()).rstrip('/')}/?invito={token}"
 
 
-def email_invito(nome: str, username: str, ruolo: str, societa, link: str, scade: dt.datetime,
+def email_invito(nome: str, username: str, moduli: dict, admin_gruppo: bool, link: str, scade: dt.datetime,
                  url_portale: str, reimpostazione: bool = False) -> tuple[str, str, str]:
     """(oggetto, testo semplice, html) dell'email di invito."""
-    perim = testo_perimetro(societa)
+    accessi = testo_moduli(moduli, admin_gruppo)
     quando = scade.astimezone(ROMA) if scade.tzinfo else scade
     scadenza = f"{quando:%d/%m/%Y}"
-    ruolo_t = DESCRIZIONE_RUOLO.get(ruolo, ruolo).split(" — ")[0]
     if reimpostazione:
-        oggetto = "Portale KPI NeWatt — reimposta la tua password"
-        apertura = "è stato richiesto un nuovo link per impostare la password del Portale KPI del gruppo NeWatt."
+        oggetto = "Portale NeWatt — reimposta la tua password"
+        apertura = "è stato richiesto un nuovo link per impostare la password del portale del gruppo NeWatt."
         azione = "Imposta la nuova password"
     else:
-        oggetto = "Portale KPI NeWatt — il tuo accesso"
-        apertura = "è stato creato il tuo accesso al Portale KPI del gruppo NeWatt."
+        oggetto = "Portale NeWatt — il tuo accesso"
+        apertura = "è stato creato il tuo accesso al portale del gruppo NeWatt."
         azione = "Scegli la password e accedi"
     saluto = f"Ciao {nome.split()[0] if nome.strip() else username},"
     testo = (
         f"{saluto}\n\n{apertura}\n\n"
-        f"Username: {username}\nSocietà visibili: {perim}\nProfilo: {ruolo_t}\n\n"
+        f"Username: {username}\n" + "".join(f"{m}: {d}\n" for m, d in accessi) + "\n"
         f"1. Apri questo link personale e scegli la tua password (almeno {PWD_MIN} caratteri, "
         f"lettere e numeri):\n{link}\n\n"
         f"Il link vale una sola volta ed è valido fino al {scadenza}.\n\n"
         f"2. Poi accedi al portale con username e password:\n{url_portale}\n\n"
         "Il link è personale: non inoltrarlo. Se non aspettavi questa email, ignorala.\n\n"
-        "Portale KPI · Gruppo NeWatt\n")
+        "Portale · Gruppo NeWatt\n")
     riga = ("<tr><td style='padding:4px 16px 4px 0;color:#656B82;font-size:13px'>{}</td>"
             "<td style='padding:4px 0;color:#14162B;font-size:14px;font-weight:600'>{}</td></tr>")
     html = f"""<!doctype html><html><body style="margin:0;background:#F4F6FB;font-family:Segoe UI,Arial,sans-serif">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F4F6FB;padding:24px 12px">
 <tr><td align="center">
 <table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #E2E5EE;border-radius:18px;overflow:hidden">
-<tr><td style="background:#0000FF;color:#ffffff;padding:20px 28px;font-size:20px;font-weight:700">Portale KPI · Gruppo NeWatt</td></tr>
+<tr><td style="background:#0000FF;color:#ffffff;padding:20px 28px;font-size:20px;font-weight:700">Portale · Gruppo NeWatt</td></tr>
 <tr><td style="padding:26px 28px 8px;color:#14162B;font-size:15px;line-height:22px">
 <p style="margin:0 0 12px">{escape(saluto)}</p>
 <p style="margin:0 0 18px">{escape(apertura)}</p>
 <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 22px">
 {riga.format("Username", escape(username))}
-{riga.format("Società visibili", escape(perim))}
-{riga.format("Profilo", escape(ruolo_t))}
+{"".join(riga.format(escape(m), escape(d)) for m, d in accessi)}
 </table>
 <p style="margin:0 0 22px"><a href="{escape(link, quote=True)}" style="display:inline-block;background:#0000FF;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 26px;border-radius:999px">{escape(azione)}</a></p>
 <p style="margin:0 0 8px;font-size:13px;color:#434861">Il link è personale, vale una sola volta ed è valido fino al <b>{escape(scadenza)}</b>. La password deve avere almeno {PWD_MIN} caratteri, con lettere e numeri.</p>
@@ -184,7 +206,9 @@ def stato_accesso(ha_password: bool, invito: Optional[dict], adesso: Optional[dt
 def elenco() -> list[dict]:
     """Utenti con l'ultimo invito (dict per riga)."""
     return db.query_dict(
-        "SELECT u.username, u.nome, u.email, u.ruolo, u.societa, u.attivo, "
+        "SELECT u.username, u.nome, u.email, u.admin_gruppo, u.attivo, "
+        "coalesce((SELECT json_object_agg(m.modulo, json_build_object('ruolo', m.ruolo, 'societa', m.societa)) "
+        "FROM public.kpi_utenti_moduli m WHERE m.username = u.username), '{}'::json) AS moduli, "
         "u.password_hash IS NOT NULL AS ha_password, u.created_at, "
         "i.scade_il, i.usato_il, i.annullato, i.email_inviata, i.creato_il AS invito_il "
         "FROM public.kpi_utenti u LEFT JOIN LATERAL ("
@@ -204,17 +228,31 @@ def _inserisci_invito(conn, username: str, creato_da: str) -> tuple[str, dt.date
     return token, scade
 
 
-def crea_utente(username: str, nome: str, email: str, ruolo: str, societa, creato_da: str
+def _scrivi_moduli(conn, username: str, moduli: dict) -> None:
+    """Rende gli accessi dell'utente uguali a `moduli` (gli altri si tolgono)."""
+    errori = valida_moduli(moduli)
+    if errori:
+        raise ValueError(" ".join(errori))
+    conn.execute("DELETE FROM public.kpi_utenti_moduli WHERE username = %s AND NOT modulo = ANY(%s)",
+                 (username, list(moduli)))
+    for c, acc in moduli.items():
+        conn.execute("INSERT INTO public.kpi_utenti_moduli (username, modulo, ruolo, societa) "
+                     "VALUES (%s, %s, %s, %s) ON CONFLICT (username, modulo) DO UPDATE SET "
+                     "ruolo = excluded.ruolo, societa = excluded.societa",
+                     (username, c, acc["ruolo"], normalizza_societa(acc["societa"])))
+
+
+def crea_utente(username: str, nome: str, email: str, moduli: dict, admin_gruppo: bool, creato_da: str
                 ) -> tuple[str, dt.datetime]:
-    """Crea l'utente (senza password) e il suo invito, in una transazione.
-    Ritorna (token, scadenza)."""
+    """Crea l'utente (senza password), i suoi accessi e il suo invito, in una
+    transazione. Ritorna (token, scadenza)."""
+    u = username.strip()
     with db.connect(base=BASE) as conn:
         with conn.transaction():
-            conn.execute(
-                "INSERT INTO public.kpi_utenti (username, nome, email, ruolo, societa, attivo) "
-                "VALUES (%s, %s, %s, %s, %s, true)",
-                (username.strip(), nome.strip(), email.strip(), ruolo, normalizza_societa(societa)))
-            return _inserisci_invito(conn, username.strip(), creato_da)
+            conn.execute("INSERT INTO public.kpi_utenti (username, nome, email, admin_gruppo, attivo) "
+                         "VALUES (%s, %s, %s, %s, true)", (u, nome.strip(), email.strip(), bool(admin_gruppo)))
+            _scrivi_moduli(conn, u, moduli)
+            return _inserisci_invito(conn, u, creato_da)
 
 
 def nuovo_invito(username: str, creato_da: str) -> tuple[str, dt.datetime]:
@@ -231,15 +269,18 @@ def segna_email_inviata(token: str) -> None:
 
 
 def aggiorna_utenti(modifiche: list[dict]) -> None:
-    """modifiche = [{username, nome, email, ruolo, societa, attivo}], una transazione."""
+    """modifiche = [{username, nome, email, moduli, admin_gruppo, attivo}], una
+    transazione. Deve restare almeno un amministratore di gruppo attivo."""
     with db.connect(base=BASE) as conn:
         with conn.transaction():
             for m in modifiche:
-                conn.execute(
-                    "UPDATE public.kpi_utenti SET nome = %s, email = %s, ruolo = %s, societa = %s, "
-                    "attivo = %s WHERE username = %s",
-                    (m["nome"], m["email"], m["ruolo"], normalizza_societa(m["societa"]),
-                     bool(m["attivo"]), m["username"]))
+                conn.execute("UPDATE public.kpi_utenti SET nome = %s, email = %s, admin_gruppo = %s, attivo = %s "
+                             "WHERE username = %s",
+                             (m["nome"], m["email"], bool(m["admin_gruppo"]), bool(m["attivo"]), m["username"]))
+                _scrivi_moduli(conn, m["username"], m["moduli"])
+            n = conn.execute("SELECT count(*) AS n FROM public.kpi_utenti WHERE admin_gruppo AND attivo").fetchone()["n"]
+            if not n:
+                raise ValueError("deve restare almeno un amministratore di gruppo attivo.")
 
 
 def invito_valido(token: str) -> Optional[dict]:
@@ -291,7 +332,7 @@ def invia_email(destinatario: str, oggetto: str, testo: str, html: str) -> None:
     nome_mitt, indirizzo = parseaddr(config.mail_from())
     msg = EmailMessage()
     msg["Subject"] = oggetto
-    msg["From"] = formataddr((nome_mitt or "Portale KPI NeWatt", indirizzo))
+    msg["From"] = formataddr((nome_mitt or "Portale NeWatt", indirizzo))
     msg["To"] = destinatario
     msg.set_content(testo)
     msg.add_alternative(html, subtype="html")
@@ -305,8 +346,8 @@ def manda_invito(token: str, scade: dt.datetime, utente: dict, reimpostazione: b
                  ) -> tuple[bool, str]:
     """Compone e invia l'email di invito. (inviata?, messaggio per l'admin)."""
     link = link_invito(token)
-    oggetto, testo, html = email_invito(utente["nome"], utente["username"], utente["ruolo"],
-                                        utente.get("societa"), link, scade, config.portale_url(),
+    oggetto, testo, html = email_invito(utente["nome"], utente["username"], utente.get("moduli") or {},
+                                        bool(utente.get("admin_gruppo")), link, scade, config.portale_url(),
                                         reimpostazione)
     try:
         invia_email(utente["email"], oggetto, testo, html)

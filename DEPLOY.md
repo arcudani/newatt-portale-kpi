@@ -1,11 +1,12 @@
 # Deploy — Portale KPI NeWatt su Streamlit Community Cloud
 
-Repo **privato** `arcudani/newatt-portale-kpi`, app **pubblica** su Community Cloud (il piano
-gratuito ammette una sola app privata, già usata da `bros-erp`; un'app pubblica da repo privato
-non la occupa). «Pubblica» vuol dire solo che l'URL è raggiungibile: senza username e password
+Repo **pubblico** `arcudani/newatt-portale-kpi`, app **pubblica** su Community Cloud (il piano
+gratuito ammette una sola app privata, già usata da `bros-erp`; un'app da
+repo privato conta come privata, per questo il repo è pubblico: nessun dato o segreto nel codice). «Pubblica» vuol dire solo che l'URL è raggiungibile: senza username e password
 non si vede nulla (login su `kpi_utenti`).
 
-Ogni push su `main` rideploya l'app: **mai push senza conferma**.
+Ogni push su `main` rideploya l'app: **mai push senza conferma**. Dopo il push serve **Manage app → Reboot app**:
+i moduli importati restano vecchi in memoria. Le migrazioni del DB vanno applicate PRIMA del push.
 
 ## 1. Segreti
 

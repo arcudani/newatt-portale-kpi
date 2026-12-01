@@ -11,6 +11,7 @@ from typing import Optional
 from streamlit.testing.v1 import AppTest
 
 import auth
+import registro_moduli
 import bp_dati
 import bp_import as bi
 import dati_prova as dp
@@ -24,6 +25,9 @@ PAGINE = ["moduli/cruscotto.py", "moduli/economico.py", "moduli/commerciale.py",
           "moduli/vas.py", "moduli/operations.py", "moduli/scostamenti.py",
           "moduli/cdv_agenti.py", "moduli/modulo_vas.py", "moduli/fte.py",
           "moduli/consuntivo.py", "moduli/versioni.py", "moduli/catalogo.py"]
+
+
+registro_moduli.BP_ATTIVO = True      # BP ritirato dal portale: codice conservato e ancora testato
 
 
 def _apptest(pagina: str, ruolo: str = "admin", confronto: int = 0, versioni=None,
@@ -40,6 +44,8 @@ def _apptest(pagina: str, ruolo: str = "admin", confronto: int = 0, versioni=Non
             bp_dati.carica_driver, bp_dati.carica_catalogo)
     auth.require_login = lambda: "TestUtente"
     auth.ruolo = lambda u: ruolo
+    auth.moduli = lambda u: ["kpi"]
+    auth.admin_gruppo = lambda u: True
     bp_dati.carica_versioni = versioni_fn or (lambda: vers)
     bp_dati.carica_ce = lambda vid: CE1 if int(vid) == 1 else CE2
     bp_dati.carica_driver = lambda vid: DRV1 if int(vid) == 1 else DRV2

@@ -5,12 +5,16 @@ Le credenziali stanno nella tabella dedicata public.kpi_utenti del progetto
 Supabase `cte-newatt` (db base "newatt"), lette con l'utente di database
 `kpi_portale` che vede solo le tabelle kpi_*.
 
-Ruoli (kpi_utenti.ruolo):
+Accesso per MODULO (kpi_utenti_moduli: una riga = modulo abilitato, con ruolo e
+società; nessuna riga = nessun accesso). kpi_utenti.admin_gruppo = gestisce
+utenti e accessi, fuori dai moduli.
+
+Ruoli dentro un modulo:
   admin      — tutto: tutte le società del perimetro, caricamenti, annullo
-               versioni, sezione Business Plan Migliora;
+               versioni, dati commerciali;
   caricatore — carica l'Excel mensile (es. Daniele, Virginia) e legge;
   lettore    — solo lettura delle dashboard.
-Perimetro (kpi_utenti.societa): elenco di società visibili; vuoto = tutto il
+Perimetro (società del modulo): elenco di società visibili; vuoto = tutto il
 gruppo (lifegate, gazel, migliora).
 
 Cookie proprio (newatt_kpi_auth). Password: imposta_pwd.py in questo repo.
@@ -25,6 +29,7 @@ import streamlit_authenticator as stauth
 import config
 import db
 import kpi_catalogo as kc
+import moduli_portale as mp
 
 COOKIE_NAME = "newatt_kpi_auth"
 COOKIE_EXPIRY_DAYS = 7
@@ -46,15 +51,15 @@ def load_credentials() -> dict:
     """Dict credenziali per streamlit-authenticator da kpi_utenti.
     Solo utenti attivi con password impostata. Cache 5 min."""
     rows = db.query(
-        "SELECT username, nome, password_hash, ruolo FROM public.kpi_utenti "
+        "SELECT username, nome, password_hash FROM public.kpi_utenti "
         "WHERE attivo = true AND password_hash IS NOT NULL", base=BASE)
     usernames = {}
-    for username, nome, pwd_hash, ruolo_ in rows:
+    for username, nome, pwd_hash in rows:
         usernames[username] = {
             "name": nome or username,
             "password": pwd_hash,            # già hashato (bcrypt)
             "email": "",
-            "roles": [ruolo_],
+            "roles": [],                     # i permessi stanno in kpi_utenti_moduli
         }
     return {"usernames": usernames}
 
@@ -105,10 +110,20 @@ def require_login() -> str:
     # Nome canonico dal DB (streamlit-authenticator abbassa a minuscolo).
     raw = (st.session_state.get("username") or st.session_state.get("name") or "").strip()
     utente = _canonical_username(raw) or raw
-    with st.sidebar, st.container(key="mg_logout"):
-        st.caption(f"👤 **{st.session_state.get('name', utente)}** · "
-                   f"{ETICHETTA_RUOLO.get(ruolo(utente), 'lettura')}")
+    if _profilo(utente) is None:          # disattivato o rimosso a sessione aperta
+        st.error("Il tuo utente non è più attivo: chiedi all'amministratore del portale.")
         authenticator.logout("Esci", location="main")
+        st.stop()
+    if st.session_state.get("_pagina_piena"):      # niente menu laterale: uscita in alto a destra
+        with st.container(key="mg_uscita", horizontal=True, horizontal_alignment="right",
+                          vertical_alignment="center"):
+            st.markdown(f"👤 **{st.session_state.get('name', utente)}**", width="content")
+            authenticator.logout("Esci", location="main")
+    else:
+        with st.sidebar, st.container(key="mg_logout"):
+            st.caption(f"👤 **{st.session_state.get('name', utente)}** · "
+                       f"{ETICHETTA_RUOLO.get(ruolo(utente), 'nessun profilo')}")
+            authenticator.logout("Esci", location="main")
     return utente
 
 
@@ -122,26 +137,45 @@ def _canonical_username(name: str) -> Optional[str]:
     return rows[0][0] if rows else None
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def _profilo(username: str) -> tuple[str, tuple]:
+@st.cache_data(ttl=60, show_spinner=False)
+def _profilo(username: str) -> Optional[dict]:
+    """{"gruppo": bool, "moduli": {codice: (ruolo, (società…))}} di un utente
+    ATTIVO; None se non esiste o è disattivato. Cache 1': un accesso tolto
+    vale al massimo dopo un minuto, anche a sessione aperta."""
     if not username:
-        return "", ()
-    rows = db.query("SELECT ruolo, societa FROM public.kpi_utenti "
-                    "WHERE lower(username) = lower(%s) AND attivo LIMIT 1", (username,), base=BASE)
+        return None
+    rows = db.query("SELECT u.admin_gruppo, m.modulo, m.ruolo, m.societa FROM public.kpi_utenti u "
+                    "LEFT JOIN public.kpi_utenti_moduli m ON m.username = u.username "
+                    "WHERE lower(u.username) = lower(%s) AND u.attivo", (username,), base=BASE)
     if not rows:
-        return "", ()
-    return rows[0][0], tuple(rows[0][1] or ())
+        return None
+    return {"gruppo": bool(rows[0][0]),
+            "moduli": {mod: (r, tuple(s or ())) for _, mod, r, s in rows if mod in mp.CODICI}}
 
 
-def ruolo(username: str) -> str:
-    """'admin' | 'caricatore' | 'lettore' ('' se l'utente non esiste)."""
-    return _profilo(username)[0]
+def ruolo(username: str, modulo: str = "kpi") -> str:
+    """'admin' | 'caricatore' | 'lettore' nel modulo ('' = nessun accesso)."""
+    p = _profilo(username)
+    return p["moduli"].get(modulo, ("", ()))[0] if p else ""
 
 
-def perimetro(username: str) -> list[str]:
-    """Società visibili all'utente, nell'ordine del portale (vuoto in DB =
-    tutto il gruppo)."""
-    if not ruolo(username):
+def perimetro(username: str, modulo: str = "kpi") -> list[str]:
+    """Società visibili nel modulo, nell'ordine del portale (vuoto in DB =
+    tutto il gruppo); nessun accesso al modulo = nessuna società."""
+    p = _profilo(username)
+    if not p or modulo not in p["moduli"]:
         return []
-    scelte = _profilo(username)[1]
+    scelte = p["moduli"][modulo][1]
     return [s for s in kc.ORDINE_SOCIETA if not scelte or s in scelte]
+
+
+def moduli(username: str) -> list[str]:
+    """Codici dei moduli abilitati, nell'ordine del portale."""
+    p = _profilo(username)
+    return [c for c in mp.CODICI if p and c in p["moduli"]]
+
+
+def admin_gruppo(username: str) -> bool:
+    """Può gestire utenti e accessi (fuori dai moduli)."""
+    p = _profilo(username)
+    return bool(p and p["gruppo"])

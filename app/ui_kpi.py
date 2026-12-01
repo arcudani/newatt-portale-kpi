@@ -99,6 +99,8 @@ def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
         anno_c, mese_c = comp[2], comp[3]
         etichetta_comp = {"flusso": "da inizio anno", "stock": "a fine mese"}.get(m.natura, "")
         vm["rif"] = f"{mese_lungo(anno_c, mese_c)}" + (f" · {etichetta_comp}" if etichetta_comp else "")
+        if m.natura == "stima":
+            vm["rif"] = f"stima dell'intero anno {anno_c}"
     else:
         vm["rif"] = "—"
     if ripartito:
@@ -115,7 +117,8 @@ def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
         return vm
 
     numero, piccola = fmt.formatta_hero(valore, m.unita)
-    vm.update(stato="bp", label_stato="Consuntivo", valore=numero, unita=piccola)
+    vm.update(stato="bp", label_stato="Stima" if m.natura == "stima" else "Consuntivo",
+              valore=numero, unita=piccola)
     if obiettivo is not None and not ripartito and comp is not None:
         d, ob, so = obiettivo
         ob_m = ko.obiettivo_al_mese(ob, m.natura, comp[3])
@@ -144,7 +147,7 @@ def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
                 tono = ("neutro" if t.direzione == 0 else
                         "buono" if diff * t.direzione > 0 else "cattivo")
                 freccia = "▲" if diff > 0 else "▼"
-                vm["delta"] = (f"{freccia} {fmt.formatta_delta(diff, diff / prima if prima else None, m.unita)}"
+                vm["delta"] = (f"{freccia} {fmt.formatta_delta(diff, diff / abs(prima) if prima else None, m.unita)}"
                                f" vs {MESI_IT[prec_comp[3] - 1]}", tono)
     elif comp is not None and m.natura == "flusso" and comp[3] == 1:
         vm["note"].insert(0, "Primo mese dell'anno: il dato YTD è il valore del mese.")
@@ -309,7 +312,8 @@ def pagina_societa(societa: str, livello: int = 1) -> None:
         if voci:
             _fascia(f"{societa}_L{livello}_{i}", ambito, i, voci)
 
-    st.caption("Valori year-to-date del foglio DASHBOARD; «M-1» = mese precedente al report "
+    st.caption("Valori year-to-date del foglio DASHBOARD, tranne le perdite su crediti (stima "
+               "dell'intero anno); «M-1» = mese precedente al report "
                "(dati contabili). Per i flussi la nota dà il valore del solo mese, ricavato per "
                "differenza con il report precedente. Il semaforo si accende sui KPI che hanno un "
                "obiettivo per l'anno (pagina «Obiettivi KPI»); per i flussi da inizio anno "
@@ -339,7 +343,8 @@ def tabella_storico(df: pd.DataFrame, livello: Optional[int] = None) -> pd.DataF
         liv = kc.livello_misura(misura.codice)
         if livello is not None and liv != livello:
             continue
-        riga = {"Livello": ROMANI[liv], "KPI": misura.etichetta, "Rif.": misura.rif}
+        riga = {"Livello": ROMANI[liv], "KPI": misura.etichetta,
+                "Rif.": "stima anno" if misura.natura == "stima" else misura.rif}
         for a, m in mesi:
             v = _mappa(df, a, m).get(misura.codice, (None,))[0]
             riga[f"{MESI_IT[m - 1][:3]} {a}"] = _testo_valore(v, misura.unita)

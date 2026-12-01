@@ -28,14 +28,13 @@ import branding
 import registro_moduli
 
 st.set_page_config(
-    page_title="Portale KPI — Gruppo NeWatt",
+    page_title="Portale NeWatt",
     page_icon="⚡",
     layout="wide",
 )
 
 branding.apply_base(logo=False)
 branding.applica_tema("newatt")
-branding.barra_portale()
 st.markdown(registro_moduli.css_wip(), unsafe_allow_html=True)
 branding.enable_altair_theme()
 
@@ -43,7 +42,8 @@ if st.query_params.get("invito"):
     # Link personale dell'email di invito: pagina pubblica per scegliere la
     # password, prima (e al posto) del login. La nav resta chiamata una volta.
     import accesso  # noqa: E402
-    st.navigation(registro_moduli.build_navigation("admin"), position="hidden")
+    st.navigation(registro_moduli.build_navigation("admin", gruppo=True), position="hidden")
+    branding.barra_portale("Portale di gruppo")
     accesso.pagina_invito(st.query_params["invito"])
     st.stop()
 
@@ -53,12 +53,14 @@ if _gia_autenticato:
     if not _utente:
         _raw = (st.session_state.get("username") or st.session_state.get("name") or "").strip()
         _utente = auth._canonical_username(_raw) or _raw
-    _ruolo = st.session_state.get("ruolo") or auth.ruolo(_utente) or "lettore"
-    _perimetro = st.session_state.get("perimetro")
-    if _perimetro is None:
-        _perimetro = auth.perimetro(_utente)
-    st.session_state["ruolo"], st.session_state["perimetro"] = _ruolo, _perimetro
-    pg = st.navigation(registro_moduli.build_navigation(_ruolo, _perimetro), expanded=True)
+    # sempre dal DB (cache 1'), mai dalla sessione: un accesso tolto vale subito.
+    # Nessun profilo = nessuna pagina del modulo, non «lettore».
+    _ruolo, _perimetro = auth.ruolo(_utente), auth.perimetro(_utente)
+    _gruppo = auth.admin_gruppo(_utente)
+    pg = st.navigation(registro_moduli.build_navigation(_ruolo, _perimetro, _gruppo), expanded=True)
+    _piena = pg.url_path in registro_moduli.URL_PIENE
+    branding.barra_portale("Portale di gruppo" if _piena else "Portale KPI", menu=not _piena)
+    st.session_state["_pagina_piena"] = _piena
     if pg.url_path in registro_moduli.URL_BP:
         # Filtri globali del BP Migliora PRIMA del gate: in sidebar stanno sopra "Esci".
         import filtri  # noqa: E402  (dopo il bridge dei segreti)
@@ -66,14 +68,17 @@ if _gia_autenticato:
             filtri.selettori(_ruolo)
 else:
     # nav nascosta con TUTTE le pagine: un link profondo sopravvive al login
-    pg = st.navigation(registro_moduli.build_navigation("admin"), position="hidden")
+    pg = st.navigation(registro_moduli.build_navigation("admin", gruppo=True), position="hidden")
+    branding.barra_portale("Portale di gruppo")
     branding.render_login_hero(tema="newatt")
 
 # Gate di login: blocca qui (st.stop) finché non autenticato.
 utente_autenticato = auth.require_login()
 st.session_state["utente_autenticato"] = utente_autenticato
-st.session_state["ruolo"] = auth.ruolo(utente_autenticato) or "lettore"
+st.session_state["ruolo"] = auth.ruolo(utente_autenticato)
 st.session_state["perimetro"] = auth.perimetro(utente_autenticato)
+st.session_state["moduli"] = auth.moduli(utente_autenticato)
+st.session_state["admin_gruppo"] = auth.admin_gruppo(utente_autenticato)
 
 if not _gia_autenticato:
     st.rerun()

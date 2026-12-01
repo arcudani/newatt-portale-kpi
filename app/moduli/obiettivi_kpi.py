@@ -67,7 +67,7 @@ for t in kc.TESSERE:
     righe.append({
         "codice": t.codice,
         "Livello": ui_kpi.ROMANI[t.livello], "Ambito": t.ambito, "KPI": t.nome,
-        "Unità": unita + (" annuo" if t.misura.natura == "flusso" else ""),
+        "Unità": unita + (" annuo" if t.misura.natura in ("flusso", "stima") else ""),
         "Verso": ko.VERSI[d],
         "Obiettivo": None if ob is None else round(ob * fattore, 6),
         "Soglia di attenzione": None if so is None else round(so * fattore, 6),

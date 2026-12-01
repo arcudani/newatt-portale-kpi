@@ -563,7 +563,7 @@ LOGO_NEWATT_PATH = APP_DIR / "assets" / "Logo_NeWatt_bianco.png"   # dallo strum
 BARRA_H = 58
 
 
-def barra_portale(modulo: str = "Portale KPI") -> None:
+def barra_portale(modulo: str = "Portale KPI", menu: bool = True) -> None:
     """Barra superiore del portale come nello strumento CTE: blu #0000FF a
     tutta larghezza, logo NeWatt bianco, separatore e nome del modulo. È
     l'intestazione di Streamlit ridisegnata (resta sopra la barra laterale)."""
@@ -586,6 +586,10 @@ def barra_portale(modulo: str = "Portale KPI") -> None:
     [data-testid="stSidebar"] > div {{ height:calc(100vh - {BARRA_H}px) !important; }}
     .block-container {{ padding-top:calc({BARRA_H}px + .9rem) !important; }}
     </style>""", unsafe_allow_html=True)
+    if not menu:          # pagina iniziale e utenti: a tutta larghezza, senza menu laterale
+        st.markdown("<style>[data-testid='stSidebar'], [data-testid='stExpandSidebarButton'] "
+                    "{ display:none !important; } [data-testid='stHeader'] { --mg-barra-x:20px !important; }"
+                    "</style>", unsafe_allow_html=True)
 
 
 def applica_tema(codice: str) -> None:
@@ -649,7 +653,7 @@ def render_login_hero(tema: str = "newatt") -> None:
         f"<div style='font-size:13px;margin-top:8px;opacity:.92'>{escape(tm['claim'])}</div></div>"
         "<div style='background:#fff;padding:16px 24px 18px;text-align:center'>"
         "<div style='font-family:var(--mg-font-t);font-size:20px;line-height:26px;font-weight:600;"
-        "color:var(--mg-blu)'>Portale KPI del gruppo</div>"
+        "color:var(--mg-blu)'>Portale di gruppo</div>"
         f"{loghi_societa_html()}</div></div>",
         unsafe_allow_html=True,
     )

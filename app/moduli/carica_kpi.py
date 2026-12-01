@@ -106,7 +106,8 @@ if file is not None:
                     testo += f" · {r['testo']}"
                 righe.append({"Livello": ui_kpi.ROMANI[kc.livello_misura(m.codice)], "Indicatore": m.etichetta,
                               "Valore": testo,
-                              "Competenza": ui_kpi.mese_lungo(r["anno_comp"], r["mese_comp"]),
+                              "Competenza": (f"stima anno {r['anno_comp']}" if m.natura == "stima"
+                                             else ui_kpi.mese_lungo(r["anno_comp"], r["mese_comp"])),
                               "Rif.": m.rif})
             st.caption(f"{imp.n_valori} indicatori su {len(kc.MISURE)} con un valore · titolo letto: "
                        f"«{imp.titolo or '—'}» · {len(imp.commerciali)} dati commerciali")
