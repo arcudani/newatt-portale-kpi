@@ -81,6 +81,43 @@ def test_errori_per_chi_carica():
           "foglio sbagliato; avvisi su mancanti, #DIV/0!, celle vuote, titolo")
 
 
+def _con_etichette(nomi: dict, in_piu: tuple = ()) -> bytes:
+    """Excel fittizio con alcune etichette riscritte (e celle aggiunte)."""
+    import io
+
+    import openpyxl
+    contenuto = dp.workbook_kpi(valori=dp.valori_kpi_prova())
+    wb = openpyxl.load_workbook(io.BytesIO(contenuto))
+    ws = wb["DASHBOARD"]
+    fatte = set()
+    for riga in ws.iter_rows():
+        for c in riga:
+            if c.value in nomi:
+                fatte.add(c.value)
+                c.value = nomi[c.value]
+    assert fatte == set(nomi), fatte
+    for i, v in enumerate(in_piu):
+        ws.cell(ws.max_row + 2 - bool(i), 1, v)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def test_insoluto_con_e_senza_adj():
+    atteso = ki.leggi_dashboard(_con_etichette({}), "x.xlsx").valori
+    adj = {"% INSOLUTO M-1": "% INSOLUTO adj M-1", "% INSOLUTO 12 MESI": "% INSOLUTO 12 MESI adj"}
+    miste = [dict([x]) for x in adj.items()]           # come LifeGate: uno con adj, uno senza
+    for nomi in ({}, adj, *miste):
+        imp = ki.leggi_dashboard(_con_etichette(nomi), "x.xlsx")
+        assert not imp.mancanti, (nomi, imp.mancanti)
+        for c in ("INSOLUTO", "INSOLUTO_12M"):
+            assert imp.valori[c] is not None and imp.valori[c] == atteso[c], (nomi, c)
+    doppio = ki.leggi_dashboard(_con_etichette({}, ("% INSOLUTO adj M-1", 0.5)), "x.xlsx")
+    assert doppio.valori["INSOLUTO"] == atteso["INSOLUTO"]
+    assert any("due nomi dello stesso indicatore" in a for a in doppio.avvisi)
+    print("OK - % insoluto letto con e senza «adj» (anche misti); doppio nome segnalato")
+
+
 def test_etichetta_vuota_non_ruba():
     """Una misura senza valore non prende il numero della misura sotto."""
     imp = ki.leggi_dashboard(dp.workbook_kpi(vuoti=("EBITDA",)), "x.xlsx")
@@ -255,6 +292,7 @@ if __name__ == "__main__":
     test_lettura_dashboard()
     test_competenza_e_righe()
     test_errori_per_chi_carica()
+    test_insoluto_con_e_senza_adj()
     test_etichetta_vuota_non_ruba()
     test_modello_riquadri()
     test_registro_portale()

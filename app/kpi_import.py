@@ -134,7 +134,7 @@ def leggi_dashboard(contenuto: bytes, nome_file: str = "") -> KPIImportato:
                    if "KPI" in str(v).upper() and "MONITORING" in str(v).upper()), "")
     societa, anno, mese = leggi_titolo(titolo)
 
-    etichette = {normalizza(m.etichetta): m for m in kc.MISURE}
+    etichette = {normalizza(e): m for m in kc.MISURE for e in (m.etichetta, *m.alias)}
     prefissi = [(normalizza(m.etichetta), m) for m in kc.MISURE if m.prefisso]
 
     def misura_di(valore) -> Optional[kc.Misura]:
@@ -146,10 +146,13 @@ def leggi_dashboard(contenuto: bytes, nome_file: str = "") -> KPIImportato:
         return next((m for p, m in prefissi if n.startswith(p)), None)
 
     trovate: dict[str, tuple] = {}
+    doppie: list[str] = []
     for (r, c), v in sorted(celle.items()):
         m = misura_di(v)
         if m is not None and m.codice not in trovate:
             trovate[m.codice] = (r, c, str(v))
+        elif m is not None and m.alias and normalizza(v) != normalizza(trovate[m.codice][2]):
+            doppie.append(f"«{trovate[m.codice][2]}» e «{v}»")   # due nomi dello stesso KPI
 
     valori, testi, non_numerici = {}, {}, []
     for codice, (r, c, testo_etichetta) in trovate.items():
@@ -189,6 +192,9 @@ def leggi_dashboard(contenuto: bytes, nome_file: str = "") -> KPIImportato:
     elif societa is None or anno is None:
         avvisi.append(f"Non riconosco società o mese dal titolo «{titolo}»: "
                       "scegli tu società e mese prima di salvare.")
+    for coppia in doppie:
+        avvisi.append(f"Nel foglio ci sono {coppia}, due nomi dello stesso indicatore: "
+                      "uso il primo. Lasciane uno solo se non è quello giusto.")
     if mancanti:
         nomi = ", ".join(kc.PER_CODICE[c].etichetta for c in mancanti)
         avvisi.append(f"Indicatori non trovati nel foglio ({len(mancanti)}): {nomi}. "

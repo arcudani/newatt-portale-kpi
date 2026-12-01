@@ -32,6 +32,7 @@ class Misura:
     unita: str                # "€", "%", "N.", "MWh", "mesi", "€/cliente"
     natura: str               # "flusso" | "stock" | "rapporto"
     prefisso: bool = False    # etichetta che continua con testo variabile
+    alias: tuple = ()         # altre etichette accettate per la stessa misura
 
 
 MISURE: list[Misura] = [
@@ -40,8 +41,10 @@ MISURE: list[Misura] = [
     Misura("PFN", "PFN M -1", "M-1", "€", "stock"),
     Misura("LIQUIDITA", "DISPONIBILITA' LIQUIDE M -1", "M-1", "€", "stock"),
     Misura("DEBITI_NEWATT", "DEBITI VERSO NEWATT M-1", "M-1", "€", "stock"),
-    Misura("INSOLUTO", "% INSOLUTO adj M-1", "M-1", "%", "rapporto"),
-    Misura("INSOLUTO_12M", "% INSOLUTO 12 MESI adj", "M-1", "%", "rapporto"),
+    # il nome giusto e' senza «adj»; alcuni Excel (Gazel ott 2026) lo portano ancora
+    Misura("INSOLUTO", "% INSOLUTO M-1", "M-1", "%", "rapporto", alias=("% INSOLUTO adj M-1",)),
+    Misura("INSOLUTO_12M", "% INSOLUTO 12 MESI", "M-1", "%", "rapporto",
+           alias=("% INSOLUTO 12 MESI adj",)),
     Misura("PERDITE_CREDITI", "PERDITE SU CREDITI M-1", "M-1", "€", "flusso"),
     # ---------------- Livello I · Vendite ----------------
     Misura("SALES_BP", "SALES/BP TOTALE M", "M", "%", "rapporto"),
@@ -118,9 +121,9 @@ TESSERE: list[Tessera] = [
             definizione="Cassa e banche a fine mese precedente (M-1)."),
     Tessera("DEBITI_NEWATT", "Debiti verso NeWatt", 1, "Finanziario", ("DEBITI_NEWATT",),
             direzione=-1, definizione="Debiti verso la capogruppo a fine mese precedente (M-1)."),
-    Tessera("INSOLUTO", "% Insoluto adj", 1, "Finanziario", ("INSOLUTO",), direzione=-1,
+    Tessera("INSOLUTO", "% Insoluto", 1, "Finanziario", ("INSOLUTO",), direzione=-1,
             dettaglio=(("Ultimi 12 mesi", "INSOLUTO_12M"),),
-            definizione="Quota di fatturato non incassato (rettificata) al mese precedente; "
+            definizione="Quota di fatturato non incassato al mese precedente; "
                         "nel dettaglio la media degli ultimi 12 mesi."),
     Tessera("PERDITE_CREDITI", "Perdite su crediti", 1, "Finanziario", ("PERDITE_CREDITI",),
             definizione="Perdite e accantonamenti su crediti da inizio anno (M-1)."),
