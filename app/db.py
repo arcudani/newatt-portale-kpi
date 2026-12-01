@@ -5,11 +5,8 @@ Stesso helper di Bros_ERP / Gas_Monitor: pool condiviso per processo e
 prepare_threshold=None, OBBLIGATORIO per il Transaction pooler di Supabase
 (pgbouncer).
 
-Due database (`base`):
-  * "newatt" — progetto Supabase `cte-newatt`: portale KPI del gruppo
-    (kpi_utenti, kpi_caricamenti, kpi_valori). Env `NEWATT_DB_URL`.
-  * "bp"     — progetto `bros-consulenza`: Controllo BP Migliora (bp_*).
-    Env `SUPABASE_DB_URL`. È il default, così il codice BP non cambia.
+Un solo database: progetto Supabase `cte-newatt` (tabelle kpi_*), env
+`NEWATT_DB_URL`, utente dedicato kpi_portale.
 """
 from __future__ import annotations
 
@@ -31,11 +28,11 @@ class DBConfigError(RuntimeError):
     pass
 
 
-_ENV = {"bp": "SUPABASE_DB_URL", "newatt": "NEWATT_DB_URL"}
+_ENV = {"newatt": "NEWATT_DB_URL"}
 
 
-def conn_str(base: str = "bp") -> str:
-    s = config.newatt_db_url() if base == "newatt" else config.supabase_db_url()
+def conn_str(base: str = "newatt") -> str:
+    s = config.newatt_db_url()
     if not s:
         raise DBConfigError(
             f"{_ENV[base]} non impostata. Inseriscila nel file .env "
@@ -47,7 +44,7 @@ def conn_str(base: str = "bp") -> str:
 _POOLS: dict = {}
 
 
-def _pool(base: str = "bp"):
+def _pool(base: str = "newatt"):
     if base not in _POOLS:
         _POOLS[base] = ConnectionPool(
             conn_str(base),
@@ -63,7 +60,7 @@ def _pool(base: str = "bp"):
 
 
 @contextmanager
-def connect(autocommit: bool = False, base: str = "bp"):
+def connect(autocommit: bool = False, base: str = "newatt"):
     """Presta una connessione dal pool (row_factory=dict_row)."""
     if ConnectionPool is None:
         with psycopg.connect(
@@ -77,7 +74,7 @@ def connect(autocommit: bool = False, base: str = "bp"):
         yield conn
 
 
-def query(sql: str, params=None, base: str = "bp") -> list[tuple]:
+def query(sql: str, params=None, base: str = "newatt") -> list[tuple]:
     """SELECT -> righe come TUPLE posizionali. Autocommit + retry con backoff
     sui problemi transitori (drop del pooler, blip DNS/rete)."""
     last_err = None
@@ -93,7 +90,7 @@ def query(sql: str, params=None, base: str = "bp") -> list[tuple]:
     raise last_err
 
 
-def query_dict(sql: str, params=None, base: str = "bp") -> list[dict]:
+def query_dict(sql: str, params=None, base: str = "newatt") -> list[dict]:
     """Come query() ma con righe dict (colonna -> valore)."""
     last_err = None
     for tentativo in range(3):

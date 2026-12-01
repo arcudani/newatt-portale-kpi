@@ -1,6 +1,6 @@
 """
 Test degli accessi per modulo e della pagina iniziale (nessun DB): profili,
-pagine registrate, amministratore di gruppo, BP ritirato, satelliti.
+pagine registrate, amministratore di gruppo, satelliti.
 
 Esecuzione (da dentro app\\):  .venv\\Scripts\\python.exe test_moduli.py
 """
@@ -32,7 +32,7 @@ DB = {"Solo_kpi": [(False, "kpi", "lettore", ["gazel"])],
 @contextmanager
 def _db_finto():
     orig = db.query
-    db.query = lambda sql, p=None, base="bp": DB.get(p[0], []) if "kpi_utenti_moduli" in sql else []
+    db.query = lambda sql, p=None, base="newatt": DB.get(p[0], []) if "kpi_utenti_moduli" in sql else []
     auth._profilo.clear()
     try:
         yield
@@ -70,13 +70,12 @@ def test_pagine_registrate():
     assert "DC" in admin and "US" not in admin, "l'admin di un modulo non gestisce gli utenti"
     for ruolo in ("admin", "caricatore", "lettore", ""):
         for gruppo in (True, False):
-            assert not any(m.bp for m in rm.moduli_visibili(ruolo, None, gruppo)), "BP ritirato"
-    assert rm.BP_ATTIVO is False and "::after" not in rm.css_wip()
+            assert all(m.area in ("kpi", "gruppo") for m in rm.moduli_visibili(ruolo, None, gruppo))
     assert rm.url_di(rm.PER_CODICE["HM"]) == "/" and rm.url_di(rm.PER_CODICE["G0"]) == "/panoramica"
     assert sum(m.default for m in rm.MODULI) == 1 and rm.URL_PIENE == {"", "utenti"}
     for m in mp.MODULI:
         assert not m.online or m.ingresso in rm.PER_CODICE, "un modulo online ha una pagina d'ingresso"
-    print("OK - pagine registrate per profilo: niente ripieghi, utenti solo al gruppo, BP fuori per tutti")
+    print("OK - pagine registrate per profilo: niente ripieghi, utenti solo al gruppo")
 
 
 def _app(utente: str, pagina: str | None = None, sessione=None) -> AppTest:
@@ -176,7 +175,7 @@ def test_uscita_e_disattivati():
     try:
         for utente, pagina, in_barra in (("Tutto", None, False), ("Tutto", "moduli/kpi_gazel.py", True)):
             st.cache_data.clear()
-            db.query = lambda sql, p=None, base="bp": DB.get(p[0], []) if "kpi_utenti_moduli" in sql else []
+            db.query = lambda sql, p=None, base="newatt": DB.get(p[0], []) if "kpi_utenti_moduli" in sql else []
             auth._profilo.clear()
             o2 = (kpi_dati.carica_valori, kpi_dati.carica_caricamenti, kpi_dati.carica_obiettivi)
             kpi_dati.carica_valori = lambda s: dp.valori_kpi_df()

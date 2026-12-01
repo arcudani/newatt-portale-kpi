@@ -183,12 +183,12 @@ def test_registro_portale():
     lettore = {m.codice for m in registro_moduli.moduli_visibili("lettore", ["gazel"])}
     assert lettore == {"HM", "G0", "GZ", "GZ2"}, "il lettore Gazel vede panoramica e i 2 livelli di Gazel"
     caric = {m.codice for m in registro_moduli.moduli_visibili("caricatore", kc.ORDINE_SOCIETA)}
-    assert {"UP", "OB", "LG", "LG2", "GZ", "GZ2", "MG", "MG2"} <= caric and not any(m.startswith("V") for m in caric)
+    assert {"UP", "OB", "LG", "LG2", "GZ", "GZ2", "MG", "MG2"} <= caric and "DC" not in caric
     admin = {m.codice for m in registro_moduli.moduli_visibili("admin", kc.ORDINE_SOCIETA)}
-    assert {"UP", "OB", "DC"} <= admin and not admin & {"V1", "V11", "CAT", "US"}, "BP ritirato, utenti al gruppo"
+    assert {"UP", "OB", "DC"} <= admin and "US" not in admin, "utenti e accessi al gruppo"
     assert all(m.url_path for m in registro_moduli.MODULI if not m.default)
     print("OK - registro: panoramica di atterraggio, società per perimetro, carica per "
-          "admin/caricatori, BP Migliora ritirato")
+          "admin/caricatori")
 
 
 def _portale(pagina: str, ruolo: str = "admin", perimetro=None, valori=None, stato=None,

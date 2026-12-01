@@ -21,7 +21,6 @@ Scrive `app\_logs\secrets_scc.toml` (gitignored) dal `.env` locale con python-do
 | Chiave | Note |
 |---|---|
 | `NEWATT_DB_URL` | utente `kpi_portale` sul Transaction pooler di cte-newatt (solo tabelle `kpi_*`) |
-| `SUPABASE_DB_URL` | DB bros-consulenza, solo per la sezione BP Migliora (admin) |
 | `AUTH_COOKIE_KEY` | **nuova** a ogni generazione (cookie di produzione separato dal locale) |
 | `BREVO_LOGIN`, `BREVO_SMTP_KEY` | SMTP Brevo, le stesse di Bros_ERP |
 | `MAIL_FROM` | `Portale KPI NeWatt <energia@brosconsulenza.com>` (mittente verificato su Brevo) |

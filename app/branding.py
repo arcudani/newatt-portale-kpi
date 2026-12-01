@@ -537,17 +537,6 @@ TEMI = {
            "teal-testo": "#354697", "azzurro-tenue": "#FFF3D6", "top-ink": "#354697",
            "top-accento": "6px solid #FFAE00",
            "amb0": "#354697", "amb1": "#0C71C3", "amb2": "#1E2654", "amb3": "#26346F"}),
-    # BP Migliora dentro il portale: palette Migliora, testata blu scuro con
-    # logo bianco (chip semitrasparenti, leggibili sul fondo scuro)
-    "migliora": dict(
-        nome="Migliora", claim=CLAIM, logo="Logo_Migliora_marchio_bianco.png", parola="migliora",
-        logo_h="40px", fonts="", font="", font_t="",
-        v={**_NEWATT, "blu": "#28326F", "blu-scuro": "#1C2454", "teal": "#28326F",
-           "teal-testo": "#00738A", "azzurro-tenue": "#E3F0FB", "top-bg": "#28326f",
-           "top-ink": "#FFFFFF", "top-accento": "0 solid transparent",
-           "top-contorno": "0 solid transparent",
-           "chip-bg": "rgba(255,255,255,.10)", "chip-bd": "rgba(255,255,255,.30)",
-           "amb0": "#28326F", "amb1": "#00738A", "amb2": "#5A6389", "amb3": "#1C2454"}),
     # Migliora come società del portale: design NeWatt, logo a colori, accento blu Migliora
     "migliora_kpi": dict(
         nome="Migliora", claim=CLAIM, logo="Logo_Migliora_marchio.png", parola="migliora",
@@ -663,7 +652,7 @@ def render_login_hero(tema: str = "newatt") -> None:
 # Componenti HTML
 # =============================================================================
 
-def testata(titolo: str, aggiornato: str, chips_html: str, tema: str = "migliora") -> str:
+def testata(titolo: str, aggiornato: str, chips_html: str, tema: str = "newatt") -> str:
     """Testata dell'handoff: logo del tema, titolo e claim sotto il logo, a
     destra «Aggiornato al …» e lo stato dei dati."""
     agg = f"<span class='mg-top-agg'>{escape(aggiornato)}</span>" if aggiornato else ""

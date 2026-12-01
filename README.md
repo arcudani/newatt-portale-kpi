@@ -1,8 +1,6 @@
-# Controllo BP Migliora
+# Portale NeWatt
 
-Dashboard di controllo del Business Plan 2026-2030 di Migliora, sul modello DeD **3-30-300**:
-3 secondi per la Direzione (Cruscotto), 30 per i responsabili di funzione (Economico, Commerciale
-Agenti, VAS, Operations), 300 per chi lavora sui driver (Scostamenti, FTE, Versioni, Catalogo KPI).
+Portale del gruppo NeWatt (LifeGate Energy, Gazel, Migliora): pagina iniziale a moduli, cruscotti KPI dal foglio
+DASHBOARD dell'Excel mensile, dati commerciali, utenti profilati per modulo e società. App Streamlit su Supabase.
 
-App Streamlit di Bros Consulenza, separata dall'ERP, con utenti propri (Bros e NeWatt) e dati su
-Supabase. Avvio locale, test e architettura: [CLAUDE.md](CLAUDE.md). Pubblicazione: [DEPLOY.md](DEPLOY.md).
+Avvio, test e architettura: [CLAUDE.md](CLAUDE.md). Pubblicazione: [DEPLOY.md](DEPLOY.md).

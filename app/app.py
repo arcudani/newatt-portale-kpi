@@ -1,13 +1,12 @@
 """
-Portale KPI del gruppo NeWatt — shell modulare.
+Portale del gruppo NeWatt — shell modulare.
 
 Avvio locale (da dentro app\\):  python -m streamlit run app.py --server.port 8540
 
 La shell fa, una volta sola e nell'ordine: bridge dei segreti,
 set_page_config, CSS di base + tema NeWatt, registrazione pagine
-(st.navigation) filtrate per ruolo e perimetro di società, filtri globali del
-Business Plan Migliora (solo sulle sue pagine), gate di login, run della
-vista corrente. Le viste sono script-pagina in moduli\\ e NON chiamano
+(st.navigation) filtrate per modulo, profilo e società dell'utente, gate di login,
+run della vista corrente. Le viste sono script-pagina in moduli\\ e NON chiamano
 set_page_config / login; le dashboard di società applicano il proprio tema.
 
 ⚠️ La danza navigation/login è load-bearing (stessa di Bros_ERP e
@@ -35,7 +34,6 @@ st.set_page_config(
 
 branding.apply_base(logo=False)
 branding.applica_tema("newatt")
-st.markdown(registro_moduli.css_wip(), unsafe_allow_html=True)
 branding.enable_altair_theme()
 
 if st.query_params.get("invito"):
@@ -61,11 +59,6 @@ if _gia_autenticato:
     _piena = pg.url_path in registro_moduli.URL_PIENE
     branding.barra_portale("Portale di gruppo" if _piena else "Portale KPI", menu=not _piena)
     st.session_state["_pagina_piena"] = _piena
-    if pg.url_path in registro_moduli.URL_BP:
-        # Filtri globali del BP Migliora PRIMA del gate: in sidebar stanno sopra "Esci".
-        import filtri  # noqa: E402  (dopo il bridge dei segreti)
-        with st.sidebar, st.container(key="mg_filtri"):
-            filtri.selettori(_ruolo)
 else:
     # nav nascosta con TUTTE le pagine: un link profondo sopravvive al login
     pg = st.navigation(registro_moduli.build_navigation("admin", gruppo=True), position="hidden")

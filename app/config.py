@@ -1,5 +1,5 @@
 """
-Configurazione Controllo BP Migliora — UNICA fonte dei segreti (getter da env).
+Configurazione del portale NeWatt — UNICA fonte dei segreti (getter da env).
 
 In locale i valori vengono da app\\.env (python-dotenv, caricato all'import).
 Su Streamlit Community Cloud arrivano da st.secrets: bridge_streamlit_secrets()
@@ -30,11 +30,6 @@ def bridge_streamlit_secrets() -> None:
                 os.environ[chiave] = valore
     except Exception:
         pass
-
-
-def supabase_db_url() -> str:
-    """Connection string Postgres (Transaction pooler Supabase, porta 6543)."""
-    return os.getenv("SUPABASE_DB_URL", "").strip()
 
 
 def newatt_db_url() -> str:

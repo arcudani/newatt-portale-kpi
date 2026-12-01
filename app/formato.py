@@ -93,7 +93,7 @@ def formatta(v: Optional[float], unita: str) -> tuple[str, str]:
 
 def formatta_hero(v: Optional[float], unita: str) -> tuple[str, str]:
     """Numero grande della tessera separato dall'unità piccola (stile DeD):
-    (20,9 · M€) · (38,6 · %) · (42 · € / PdP) · (25.612 · '')."""
+    (12,3 · M€) · (38,6 · %) · (42 · € / PdP) · (9.876 · '')."""
     if manca(v):
         return ND, ""
     if unita == "€":

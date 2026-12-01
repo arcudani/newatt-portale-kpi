@@ -85,6 +85,6 @@ alter table public.kpi_valori enable row level security;
 
 -- Primi utenti (senza password: la imposta l'amministratore con imposta_pwd.py)
 insert into public.kpi_utenti (username, nome, ruolo, societa)
-values ('Daniele', 'Daniele Arculeo', 'admin', '{}'),
+values ('Daniele', 'Daniele', 'admin', '{}'),
        ('Virginia', 'Virginia', 'caricatore', '{}')
 on conflict (username) do nothing;

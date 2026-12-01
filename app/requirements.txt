@@ -1,10 +1,10 @@
 # Dipendenze Portale KPI NeWatt (versioni minime che coprono le API usate)
 streamlit>=1.63                 # st.navigation(expanded), MultiselectColumn, data_editor(placeholder)
 pandas>=2.2
-openpyxl>=3.1.2                 # import del BP Excel + export tabelle
+openpyxl>=3.1.2                 # lettura Excel + export tabelle
 python-dotenv>=1.0.1            # .env locale
-psycopg[binary,pool]>=3.2       # Postgres Supabase (tabelle bp_*)
+psycopg[binary,pool]>=3.2       # Postgres Supabase (tabelle kpi_*)
 streamlit-authenticator>=0.4    # login UI + cookie sessione
-bcrypt>=4.1                     # hash password (bp_utenti)
+bcrypt>=4.1                     # hash password
 altair>=5.3                     # grafici dashboard
 pyarrow>=16                     # componenti custom (cookie del login) e st.dataframe
