@@ -20,12 +20,14 @@ import registro_moduli
 
 def test_registro():
     codici = set(registro_moduli.PER_CODICE)
-    portale = {"G0", "LG", "LG2", "GZ", "GZ2", "MG", "MG2", "UP", "OB", "US", "DC", "HM"}
+    portale = {"G0", "LG", "LG2", "GZ", "GZ2", "MG", "MG2", "UP", "OB", "US", "DC", "HM",
+               # Credito: confronto, carica, obiettivi e 3 pagine per società
+               "C0", "CU", "CO", *(f"C{s}{p}" for s in "LGM" for p in "PRA")}
     assert codici == portale, codici ^ portale
     assert registro_moduli.url_di(registro_moduli.PER_CODICE["HM"]) == "/"
     assert sum(m.default for m in registro_moduli.MODULI) == 1
     assert all(m.url_path for m in registro_moduli.MODULI if not m.default)
-    print("OK - registro: pagina iniziale, panoramica, 3 società, dati, amministrazione, utenti")
+    print("OK - registro: pagina iniziale, panoramica, 3 società, dati, amministrazione, utenti, credito")
 
 
 def test_shell_login_simulato():
@@ -33,10 +35,10 @@ def test_shell_login_simulato():
     import kpi_dati
     orig_kpi = (auth.perimetro, kpi_dati.carica_valori, kpi_dati.carica_caricamenti)
     auth.require_login = lambda: "TestAdmin"
-    auth.ruolo = lambda u: "admin"
+    auth.ruolo = lambda u, modulo="kpi": ("admin") if modulo == "kpi" else ""
     auth.moduli = lambda u: ["kpi"]
     auth.admin_gruppo = lambda u: True
-    auth.perimetro = lambda u: ["lifegate", "gazel", "migliora"]
+    auth.perimetro = lambda u, modulo="kpi": (["lifegate", "gazel", "migliora"]) if modulo == "kpi" else []
     kpi_dati.carica_valori = lambda s: dp.valori_kpi_df(s)
     kpi_dati.carica_caricamenti = lambda s=None: dp.caricamenti_prova()
     try:

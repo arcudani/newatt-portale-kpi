@@ -23,8 +23,9 @@ class ModuloPortale:
 MODULI: list[ModuloPortale] = [
     ModuloPortale("kpi", "KPI", "Cruscotti e dati commerciali delle società",
                   "<path d='M4 20V11M10 20V4M16 20v-7M21 20H3'/>", ingresso="G0", online=True),
-    ModuloPortale("credito", "Credito", "Incassi, insoluti e perdite su crediti",
-                  "<rect x='3' y='5.5' width='18' height='13' rx='2.5'/><path d='M3 10h18M7 15h4'/>"),
+    ModuloPortale("credito", "Credito", "Scaduto, recupero e incasso delle società",
+                  "<rect x='3' y='5.5' width='18' height='13' rx='2.5'/><path d='M3 10h18M7 15h4'/>",
+                  ingresso="C0", online=True),
 ]
 PER_CODICE = {m.codice: m for m in MODULI}
 CODICI = tuple(PER_CODICE)

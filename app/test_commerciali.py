@@ -189,10 +189,10 @@ def _pagina(df, perimetro=None, ruolo="admin"):
     orig = (auth.require_login, auth.ruolo, auth.perimetro, kpi_dati.carica_commerciali)
     viste = []
     auth.require_login = lambda: "Tester"
-    auth.ruolo = lambda u: ruolo
+    auth.ruolo = lambda u, modulo="kpi": (ruolo) if modulo == "kpi" else ""
     auth.moduli = lambda u: ["kpi"]
     auth.admin_gruppo = lambda u: True
-    auth.perimetro = lambda u: perimetro or kc.ORDINE_SOCIETA
+    auth.perimetro = lambda u, modulo="kpi": (perimetro or kc.ORDINE_SOCIETA) if modulo == "kpi" else []
     kpi_dati.carica_commerciali = lambda s: (viste.append(s), df[df["societa"] == s])[1]
     # la panoramica di atterraggio non deve toccare il DB
     o2 = (kpi_dati.carica_valori, kpi_dati.carica_obiettivi)

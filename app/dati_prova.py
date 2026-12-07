@@ -84,3 +84,109 @@ def caricamenti_prova(societa: str = "gazel") -> pd.DataFrame:
                           "file_nome": "prova.xlsx", "n_valori": 37, "caricato_da": "test",
                           "caricato_il": pd.Timestamp("2026-11-24", tz="UTC"), "annullato": False,
                           "note": ""} for i, m in ((1, 9), (2, 10))])
+
+
+# ------------------------------------------------------------ KPI CREDITO -----
+
+def valori_credito_prova() -> dict:
+    """Valori FITTIZI per ogni voce del DASHBOARD «KPI CREDITO» (nessun dato
+    reale): percentuali 10–40%, importi tondi, quadrature rispettate."""
+    import credito_catalogo as cc
+    v = {}
+    for i, x in enumerate(cc.VOCI):
+        v[x.codice] = {"%": round(0.10 + i / 150, 4), "€": 10_000.0 * (i + 1), "N.": 25.0}[x.unita]
+        if x.importo:
+            v[x.importo] = 1_000.0 * (i + 1)
+        if x.base:
+            v[x.base] = 5_000.0 * (i + 1)
+    v["RR_M1_CASH"] = v["RR_M1_ATT_CASH"] + v["RR_M1_CES_CASH"]       # quadra
+    v["SCADUTO_2025_PCT"], v["SCADUTO_2025_EUR"] = 0.08, 40_000.0
+    v["SCADUTO_2026_PCT"], v["SCADUTO_2026_EUR"] = 0.06, 60_000.0
+    v["SCADUTO_EUR"] = 100_000.0                                      # = somma per anno = agenzie
+    v["CASH_RISK_60"] = 12_000.0                                      # = Aging > 60 gg
+    v["MESSA_MORA_PCT"], v["SOSPENSIONE_PAG_PCT"] = 0.35, 0.3         # = Diffide e sospensioni
+    return v
+
+
+def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] = None,
+                     togli: tuple = (), doppie: bool = False, aging: str = "Aging 02.12",
+                     data_file=None, agenzie: bool = True) -> bytes:
+    """Excel «KPI CREDITO» fittizio con la grammatica del file vero:
+    DASHBOARD (etichetta, sotto valore e importo, sotto ancora lo
+    «originariamente scaduto» dei recovery rate), DIFFIDE E SOSPENSIONI,
+    PERFORMANCE AGENZIE a blocchi affiancati, Aging per cliente e il foglio
+    INSOLUTO SU PORTAFOGLIO (che non va mai letto). togli = voci senza
+    etichetta; doppie = le righe «contando SDD» dei 2 solleciti con
+    l'etichetta semplice ripetuta (come nel file di prova)."""
+    from datetime import date
+
+    import openpyxl
+    import credito_catalogo as cc
+
+    v = valori if valori is not None else valori_credito_prova()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "DASHBOARD"
+    ws["A1"] = titolo
+    ws["A2"] = data_file or date(2026, 12, 2)
+    r = 4
+    for x in cc.VOCI:
+        if x.codice in togli:
+            continue
+        etichetta = x.etichette[1][0] if doppie and len(x.etichette) > 1 else x.etichette[0][0]
+        ws.cell(r, 1, etichetta + (" (emesse a Nov)" if x.prefisso else ""))
+        ws.cell(r + 1, 1, v.get(x.codice))
+        if x.importo:
+            ws.cell(r + 1, 2, v.get(x.importo))
+        if x.base:
+            ws.cell(r + 2, 1, cc._RR)
+            ws.cell(r + 2, 2, v.get(x.base))
+        r += 4
+    for anno in (2025, 2026):
+        ws.cell(r, 1, f"% Scaduto totali {anno}/ crediti commerciali totali {anno}")
+        ws.cell(r + 1, 1, v[f"SCADUTO_{anno}_PCT"])
+        ws.cell(r + 1, 2, v[f"SCADUTO_{anno}_EUR"])
+        r += 4
+
+    d = wb.create_sheet("DIFFIDE E SOSPENSIONI")
+    for riga in (["Periodo di riferimento 1-10 a 1-12"],
+                 ["Diffide", "Valore", "Numero", "Percentuale"],
+                 ["Diffide inviate (con data invio)", 300],
+                 ["Recuperato entro 15 giorni dall'invio", 21_000, 90, v["MESSA_MORA_PCT"]],
+                 ["Sospensioni (SM1)", "Valore", "Numero", "Percentuale"],
+                 ["POD/PDR sospesi", 40],
+                 ["Pagato dopo la sospensione", 6_000, 20, v["SOSPENSIONE_PAG_PCT"]]):
+        d.append(riga)
+
+    if agenzie:
+        a = wb.create_sheet("PERFORMANCE AGENZIE")
+        intest = ["AGENZIE", "INSOLUTO PER AGENZIA", "% INSOLUTO", "FATTURATO PER AGENZIA",
+                  "% INSOLUTO SU FATTURATO", "AGENTI", "INSOLUTO PER AGENTE", "% INSOLUTO",
+                  "FATTURATO PER AGENTE", "% INSOLUTO SU FATTURATO"]
+        a.cell(1, 12, "M-2")
+        for c, t in enumerate(intest + [None] + intest, start=1):
+            a.cell(2, c, t)
+        righe = [("Agenzia Alfa", 70_000, 0.7, 700_000, 0.1, "Agente Uno", 50_000, 0.5, 400_000, 0.125),
+                 ("Agenzia Alfa", 70_000, 0.7, 700_000, 0.1, "Agente Due", 20_000, 0.2, 300_000, 0.0667),
+                 ("Agenzia Beta", 30_000, 0.3, 600_000, 0.05, "Agente Tre", 30_000, 0.3, 600_000, 0.05),
+                 ("TOTALE", v["SCADUTO_EUR"], 1.0, 1_300_000, 0.0769, None, v["SCADUTO_EUR"], 1.0,
+                  1_300_000, 0.0769)]
+        for i, rr in enumerate(righe, start=3):
+            for c, x in enumerate(list(rr) + [None] + list(rr), start=1):
+                a.cell(i, c, x)
+
+    g = wb.create_sheet(aging)
+    fasce = ["30 gg", "30-60 gg", "60-90 gg", "90-120 gg", "120-365 gg", "oltre 365 gg"]
+    g.append(["TOTALI", None, None, *[None] * 6, None, v["CASH_RISK_60"]])
+    g.append(["Codice cliente", "Ragione sociale", "Piano di rientro", *fasce, "Scaduto Attuale",
+              "Scaduto da più di 60 gg"])
+    clienti = [("C001", "Cliente Finto Uno", "SI", 1_000, 500, 4_000, 0, 0, 0),
+               ("C002", "Cliente Finto Due", None, 2_000, 0, 0, 3_000, 2_000, 3_000)]
+    for cod, nome, piano, *f in clienti:
+        g.append([cod, nome, piano, *f, sum(f), sum(f[2:])])
+    p = wb.create_sheet("INSOLUTO SU PORTAFOGLIO")
+    p.append(["Codice fiscale", "Cliente", "Insoluto"])
+    p.append(["XXXFNT00A00Z000X", "NON LEGGERE", 999])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

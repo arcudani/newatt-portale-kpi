@@ -15,6 +15,8 @@ import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 import auth
+import branding
+import formato as fmt
 import dati_prova as dp
 import kpi_catalogo as kc
 import kpi_dati
@@ -172,10 +174,16 @@ def test_modello_riquadri():
     assert totale["valore"] != gas["valore"], "punti attivi totali = POD + PDR"
     assert totale["affianco"][0] == "Churn progressivo" and "affianco" not in gas, \
         "churn progressivo (totale) accanto ai punti attivi, non sulla singola commodity"
+    # gas: sotto i MWh l'equivalente in Smc (PCS convenzionale 0,03852 GJ/Smc)
+    energia = ui_kpi.modello(t["ENERGIA"], ott, sett, [])
+    smc = fmt.numero(ott["MWH_GAS"][0] * 3.6 / 0.03852)
+    assert energia["split_sotto"] == {"Gas": f"≈ {smc} Smc"}, energia["split_sotto"]
+    assert f"≈ {smc} Smc" in branding.riquadro_kpi(energia)
+    assert "Power" not in energia["split_sotto"], "gli Smc solo per il gas"
     vuoto = ui_kpi.modello(t["EBITDA"], {}, {}, [])
     assert vuoto["stato"] == "pend" and vuoto["valore"] is None
     print("OK - riquadri: valore del solo mese dai YTD, delta vs report precedente con direzione, "
-          "dettaglio luce/gas, slicer Commodity, dato mancante")
+          "dettaglio luce/gas, Smc del gas, slicer Commodity, dato mancante")
 
 
 def test_registro_portale():
@@ -202,10 +210,10 @@ def _portale(pagina: str, ruolo: str = "admin", perimetro=None, valori=None, sta
             kpi_dati.carica_valori, kpi_dati.carica_caricamenti, kpi_dati.carica_obiettivi)
     kpi_dati.carica_obiettivi = lambda s: ob[ob["societa"] == s]
     auth.require_login = lambda: "Tester"
-    auth.ruolo = lambda u: ruolo
+    auth.ruolo = lambda u, modulo="kpi": (ruolo) if modulo == "kpi" else ""
     auth.moduli = lambda u: ["kpi"]
     auth.admin_gruppo = lambda u: True
-    auth.perimetro = lambda u: perimetro
+    auth.perimetro = lambda u, modulo="kpi": (perimetro) if modulo == "kpi" else []
     kpi_dati.carica_valori = lambda s: df[df["societa"] == s] if not df.empty else df
     kpi_dati.carica_caricamenti = lambda s=None: dp.caricamenti_prova()
     try:

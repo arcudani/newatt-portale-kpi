@@ -20,7 +20,7 @@ Scrive `app\_logs\secrets_scc.toml` (gitignored) dal `.env` locale con python-do
 
 | Chiave | Note |
 |---|---|
-| `NEWATT_DB_URL` | utente `kpi_portale` sul Transaction pooler di cte-newatt (solo tabelle `kpi_*`) |
+| `NEWATT_DB_URL` | utente `kpi_portale` sul Transaction pooler di cte-newatt (solo tabelle `kpi_*` e `credito_*`) |
 | `AUTH_COOKIE_KEY` | **nuova** a ogni generazione (cookie di produzione separato dal locale) |
 | `BREVO_LOGIN`, `BREVO_SMTP_KEY` | SMTP Brevo, le stesse di Bros_ERP |
 | `MAIL_FROM` | `Portale KPI NeWatt <energia@brosconsulenza.com>` (mittente verificato su Brevo) |
@@ -46,3 +46,6 @@ Le dipendenze si installano da `requirements.txt` in radice (delega a `app/requi
    l'email da energia@ con il link `https://newatt-kpi.streamlit.app/?invito=…` → scegliere
    la password → login con il perimetro giusto (es. solo Gazel) → disattivare l'utente di prova.
 4. Logout e re-login (cookie `newatt_kpi_auth`).
+5. Modulo Credito (serve un profilo Credito in Utenti e accessi): pagina iniziale → Credito → Confronto società;
+   Dati → Carica credito con l'Excel «KPI CREDITO» → Panoramica, Recupero, Agenzie e agenti della società;
+   Dati → Obiettivi credito: scrivere un obiettivo e controllare la freccia verde/rossa nelle pagine.

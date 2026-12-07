@@ -13,7 +13,15 @@ Sezioni della sidebar:
                          (admin, caricatore: Daniele e Virginia);
   * Amministrazione    — dati commerciali (solo admin del modulo KPI);
   * fuori dal menu     — utenti e accessi, dalla pagina iniziale (solo
-                         amministratori di gruppo);
+                         amministratori di gruppo).
+
+Modulo Credito (area "credito", stesse sezioni): «Confronto società» sotto
+Gruppo NeWatt; per ogni società Panoramica, Recupero e Agenzie e agenti; sotto
+Dati «Carica credito» e «Obiettivi credito» (admin e caricatori del modulo).
+Ruolo e società sono quelli del profilo dell'utente NEL MODULO (parametro
+`altri` di moduli_visibili / build_navigation). Nel menu laterale si vedono
+solo le pagine del modulo in cui si è entrati (`attivo`): le altre restano
+registrate ma nascoste, così i link diretti funzionano.
 
 Ogni vista è uno script-pagina Streamlit: codice top-level, NIENTE
 st.set_page_config / login / CSS di base (li fa la shell app.py). Utente,
@@ -98,8 +106,34 @@ MODULI: list[Modulo] = [
     Modulo("moduli/dati_commerciali.py", "Dati commerciali", ":material/storefront:", "DC",
            "Vendite e switch out per agente, con Excel per foglio",
            url_path="dati-commerciali", sezione=SEZ_ADMIN, ruoli=SOLO_ADMIN),
+    # ---------------- Modulo Credito ----------------
+    Modulo("moduli/credito_gruppo.py", "Confronto società", ":material/compare_arrows:", "C0",
+           "Le società del gruppo a confronto sui KPI del credito",
+           url_path="credito", sezione=SEZ_GRUPPO, area="credito"),
+    *[Modulo(f"moduli/credito_{s}{suf}.py", titolo, icona, f"C{s[0].upper()}{cod}", f"{titolo} del credito di {nome}",
+             url_path=f"credito-{s}{suf.replace('_', '-')}", sezione=nome, societa=s, area="credito")
+      for s, nome in (("lifegate", "LifeGate Energy"), ("gazel", "Gazel"), ("migliora", "Migliora"))
+      for suf, titolo, icona, cod in (("", "Panoramica", ":material/dashboard:", "P"),
+                                      ("_recupero", "Recupero", ":material/currency_exchange:", "R"),
+                                      ("_agenzie", "Agenzie e agenti", ":material/groups:", "A"))],
+    Modulo("moduli/carica_credito.py", "Carica credito", ":material/upload_file:", "CU",
+           "Caricamento dell'Excel mensile «KPI CREDITO» e storico dei caricamenti",
+           url_path="carica-credito", sezione=SEZ_DATI, ruoli=CARICANO, area="credito"),
+    Modulo("moduli/obiettivi_credito.py", "Obiettivi credito", ":material/flag:", "CO",
+           "Obiettivi dei KPI del credito per società e anno (frecce verdi e rosse)",
+           url_path="obiettivi-credito", sezione=SEZ_DATI, ruoli=CARICANO, area="credito"),
 ]
 PER_CODICE = {m.codice: m for m in MODULI}
+PER_CREDITO = {m.societa: m for m in MODULI if m.area == "credito" and m.societa and m.codice.endswith("P")}
+PER_URL = {("" if m.default else m.url_path): m for m in MODULI}
+
+
+def area_di(url_path: str) -> str:
+    """Modulo (kpi, credito) o "gruppo" della pagina con questo url."""
+    m = PER_URL.get(url_path or "")
+    return m.area if m else "gruppo"
+
+
 PER_SOCIETA = {m.societa: m for m in MODULI if m.societa and m.livello == 1}   # atterraggio
 PER_SOCIETA_LIVELLO = {(m.societa, m.livello): m for m in MODULI if m.societa}
 URL_PIENE = {"" if m.default else m.url_path for m in MODULI if m.area == "gruppo"}   # senza menu laterale
@@ -111,30 +145,44 @@ def url_di(m: Modulo) -> str:
     return "/" + (m.url_path or Path(m.file).stem)
 
 
-def moduli_visibili(ruolo: str, perimetro: Optional[list] = None, gruppo: bool = False) -> list[Modulo]:
+def moduli_visibili(ruolo: str, perimetro: Optional[list] = None, gruppo: bool = False,
+                    altri: Optional[dict] = None) -> list[Modulo]:
     """Pagine a cui l'utente può accedere (le altre non si registrano proprio):
-    quelle del modulo KPI per il suo profilo KPI (ruolo vuoto = nessuna), le
-    dashboard di società solo nel perimetro (None = nessun filtro, prima del
-    login); la pagina iniziale sempre; utenti e accessi solo con gruppo=True."""
+    quelle di ogni modulo per il suo profilo in quel modulo (ruolo vuoto =
+    nessuna), le pagine di società solo nel perimetro del modulo (None =
+    nessun filtro, prima del login); la pagina iniziale sempre; utenti e
+    accessi solo con gruppo=True. ruolo/perimetro = modulo KPI; altri =
+    {"credito": (ruolo, perimetro)}."""
+    profili = {"kpi": (ruolo, perimetro), **(altri or {})}
+
+    def ammessa(m: Modulo) -> bool:
+        r, p = profili[m.area]
+        return r in m.ruoli and (m.societa is None or p is None or m.societa in p)
+
     return [m for m in MODULI
             if (m.area == "gruppo" and (gruppo or not m.solo_gruppo))
-            or (m.area == "kpi" and ruolo in m.ruoli
-                and (m.societa is None or perimetro is None or m.societa in perimetro))]
+            or (m.area in profili and ammessa(m))]
 
 
-def build_navigation(ruolo: str, perimetro: Optional[list] = None,
-                     gruppo: bool = False) -> dict[str, list]:
+def build_navigation(ruolo: str, perimetro: Optional[list] = None, gruppo: bool = False,
+                     altri: Optional[dict] = None, attivo: str = "kpi") -> dict[str, list]:
     """Argomento di st.navigation: {sezione: [st.Page, ...]}.
-    Prima del login si chiama con ruolo "admin" e gruppo=True (nav nascosta,
-    pagine mai eseguite): deve conoscere tutte le pagine perché un URL profondo
-    sopravviva al login. Ruolo vuoto = nessuna pagina del modulo KPI."""
+    Prima del login si chiama con ruolo "admin", gruppo=True e tutti i moduli
+    (nav nascosta, pagine mai eseguite): deve conoscere tutte le pagine perché
+    un URL profondo sopravviva al login. Ruolo vuoto = nessuna pagina del modulo.
+    Nel menu laterale compaiono solo le pagine del modulo `attivo`: quelle
+    degli altri moduli restano registrate (raggiungibili dalla pagina iniziale)
+    ma nascoste, nella sezione senza titolo."""
     sezioni: dict[str, list] = {}
-    for m in moduli_visibili(ruolo, perimetro, gruppo):
+    for m in moduli_visibili(ruolo, perimetro, gruppo, altri):
         titolo = m.titolo if m.attivo else f"{m.titolo} · in arrivo"
         kwargs = dict(title=titolo, icon=m.icona, default=m.default)
-        if m.nascosta:
+        sezione = m.sezione
+        if m.nascosta or m.area not in ("gruppo", attivo):
             kwargs["visibility"] = "hidden"
+            if m.area not in ("gruppo", attivo):
+                sezione = SEZ_HOME
         if m.url_path:
             kwargs["url_path"] = m.url_path
-        sezioni.setdefault(m.sezione, []).append(st.Page(m.file, **kwargs))
+        sezioni.setdefault(sezione, []).append(st.Page(m.file, **kwargs))
     return sezioni

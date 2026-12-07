@@ -77,7 +77,7 @@ def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
     comp = attuale.get(codici[0])
     vm = {"nome": t.nome, "definizione": t.definizione, "owner": "", "note": [],
           "codice": f"Liv. {'I' if t.livello == 1 else 'II'} · {m.rif}", "split": {},
-          "valore": None, "unita": ""}
+          "valore": None, "unita": "", "split_sotto": {}}
 
     # dettaglio per commodity (lampadina / fiamma) e righe di dettaglio
     for c, codice in t.commodity.items():
@@ -87,6 +87,9 @@ def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
         if c in t.quota and attuale.get(t.quota[c], (None,))[0] is not None:
             testo += f" · {fmt.pct(attuale[t.quota[c]][0], 1)}"
         vm["split"][c] = testo
+        v_c = attuale.get(codice, (None,))[0]
+        if c == "Gas" and PER_UNITA(codice) == "MWh" and v_c is not None and not pd.isna(v_c):
+            vm["split_sotto"][c] = f"≈ {fmt.numero(v_c * kc.SMC_PER_MWH)} Smc"
     if not ripartito:
         for etichetta, codice in t.dettaglio:
             v = attuale.get(codice)

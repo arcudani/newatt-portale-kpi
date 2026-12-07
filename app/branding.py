@@ -275,6 +275,10 @@ MIGLIORA_CSS = """
     .mg-split-r .l { display:flex; align-items:center; gap:6px; min-width:0; color:var(--mg-mut); }
     .mg-split-r .l span { overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
     .mg-split-r b { font-weight:700; color:var(--mg-ink); white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .mg-ob { font-style:normal; font-size:.9em; margin-right:5px; cursor:default; }
+    .mg-ob.ok { color:var(--mg-ok); } .mg-ob.warn { color:var(--mg-warn-ink); } .mg-ob.crit { color:var(--mg-crit); }
+    .mg-split-r b.due { display:flex; flex-direction:column; align-items:flex-end; }
+    .mg-split-r b.due small { font-size:11px; line-height:14px; font-weight:600; color:var(--mg-mut); }
     .mg-com-ico { width:14px; height:14px; display:block; flex:none; }
     .mg-k-rif { font-size:13px; line-height:18px; color:var(--mg-ink); }
     .mg-k-rif b { font-weight:700; }
@@ -283,7 +287,7 @@ MIGLIORA_CSS = """
     .mg-delta.buono { color:var(--mg-ok); } .mg-delta.cattivo { color:var(--mg-crit); }
     .mg-delta.attenzione { color:var(--mg-warn-ink); } .mg-delta.neutro { color:var(--mg-mut); }
     .mg-pill { display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:700;
-        padding:2px 8px; border-radius:999px; width:max-content; }
+        padding:2px 8px; border-radius:9px; width:max-content; max-width:100%; }
     .mg-pill.cattivo { background:var(--mg-crit-bg); color:var(--mg-crit); }
     .mg-pill.attenzione { background:var(--mg-warn-bg); color:var(--mg-warn-ink); }
     .mg-pill.buono { background:var(--mg-ok-bg); color:var(--mg-ok); }
@@ -696,6 +700,8 @@ ICONE_AMBITO = {
     "qualita": "<circle cx='12' cy='12' r='9'/><path d='M8 12.3l2.7 2.7L16.2 9.5'/>",
     # più: servizi aggiuntivi (VAS)
     "servizi": "<rect x='3.5' y='3.5' width='17' height='17' rx='4'/><path d='M12 8v8M8 12h8'/>",
+    # frecce in cerchio: processo di incasso, recupero
+    "ciclo": "<path d='M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3'/><path d='M18 3v4h-4M6 21v-4h4'/>",
     # griglia: ripiego
     "griglia": "<rect x='4' y='4' width='6.5' height='6.5' rx='1.5'/><rect x='13.5' y='4' width='6.5' "
                "height='6.5' rx='1.5'/><rect x='4' y='13.5' width='6.5' height='6.5' rx='1.5'/>"
@@ -706,7 +712,7 @@ _PAROLE_ICONA = [("client", "casa"), ("qualit", "qualita"), ("struttura", "perso
                  ("portafoglio", "persone"), ("economi", "euro"), ("finanz", "euro"),
                  ("ricavi", "euro"), ("cost", "euro"), ("risultato", "euro"), ("vas", "servizi"),
                  ("commercial", "crescita"), ("acquisizione", "crescita"), ("canale", "crescita"),
-                 ("vendit", "crescita")]
+                 ("vendit", "crescita"), ("business", "euro"), ("incass", "ciclo")]
 
 
 def icona_ambito(nome: str) -> str:
@@ -743,11 +749,29 @@ def icona_commodity(commodity: str) -> str:
     return ICONA_COMMODITY.get(commodity, "")
 
 
-def dettaglio_commodity(valori: dict) -> str:
+def freccia_obiettivo(stato: str, freccia: str, testo: str = "") -> str:
+    """Freccia colorata «rispetto all'obiettivo»: verde in target (ok), giallo
+    da attenzionare (warn), rosso fuori obiettivo (crit); ▲/▼ dice se il
+    valore sta sopra o sotto l'obiettivo. `testo` = suggerimento al passaggio."""
+    return (f"<i class='mg-ob {escape(stato)}' title='{escape(testo, quote=True)}' "
+            f"aria-label='{escape(testo, quote=True)}'>{escape(freccia)}</i>")
+
+
+def dettaglio_commodity(valori: dict, sotto: dict | None = None, segni: dict | None = None) -> str:
     """Righe del dettaglio per commodity dentro il riquadro: icona + nome a
-    sinistra, valore a destra (più piccolo del numero principale)."""
+    sinistra, valore a destra (più piccolo del numero principale); `sotto` =
+    seconda riga sotto al valore (es. gli Smc equivalenti del gas); `segni` =
+    {riga: (stato, freccia, testo)} freccia colorata rispetto all'obiettivo."""
+    sotto, segni = sotto or {}, segni or {}
+
+    def _v(c, v):
+        segno = freccia_obiettivo(*segni[c]) if c in segni else ""
+        if c not in sotto:
+            return f"<b>{segno}{escape(v)}</b>"
+        return f"<b class='due'><span>{segno}{escape(v)}</span><small>{escape(sotto[c])}</small></b>"
+
     righe = [f"<div class='mg-split-r'><span class='l'>{icona_commodity(c)}"
-             f"<span>{escape(NOME_COMMODITY.get(c, c))}</span></span><b>{escape(v)}</b></div>"
+             f"<span>{escape(NOME_COMMODITY.get(c, c))}</span></span>{_v(c, v)}</div>"
              for c, v in valori.items()]
     return f"<div class='mg-split'>{''.join(righe)}</div>" if righe else ""
 
@@ -782,10 +806,13 @@ def riquadro_kpi(vm: dict) -> str:
         corpo.append("<div class='mg-k-pend'>In attesa dati</div>")
     if vm.get("spark"):
         corpo.append(vm["spark"])
-    corpo.append(dettaglio_commodity(vm.get("split") or {}))
+    corpo.append(dettaglio_commodity(vm.get("split") or {}, vm.get("split_sotto"), vm.get("split_segno")))
     if vm.get("delta"):
         corpo.append(f"<div class='mg-k-note'><span class='mg-delta {vm['delta'][1]}'>"
                      f"{escape(vm['delta'][0])}</span></div>")
+    if vm.get("obiettivo"):          # (stato, freccia, testo): freccia colorata + obiettivo
+        ob = vm["obiettivo"]
+        corpo.append(f"<span class='mg-k-note'>{freccia_obiettivo(ob[0], ob[1], ob[2])}{escape(ob[2])}</span>")
     if vm.get("pill"):
         corpo.append(f"<span class='mg-pill {vm['pill'][1]}'>{escape(vm['pill'][0])}</span>")
     corpo.append(f"<span class='mg-k-rif'>Rif. <b>{escape(vm.get('rif') or 'da definire')}</b></span>")

@@ -24,6 +24,10 @@ from typing import Optional
 
 SOCIETA = {"lifegate": "LifeGate Energy", "gazel": "Gazel", "migliora": "Migliora"}
 ORDINE_SOCIETA = ["lifegate", "gazel", "migliora"]
+# Gas: MWh -> Smc con il PCS convenzionale ARERA 0,03852 GJ/Smc (1 MWh = 3,6 GJ):
+# 1 MWh ≈ 93,46 Smc. Solo per mostrare l'equivalente, il dato resta in MWh.
+PCS_GJ_SMC = 0.03852
+SMC_PER_MWH = 3.6 / PCS_GJ_SMC
 
 
 @dataclass(frozen=True)

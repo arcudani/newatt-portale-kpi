@@ -30,19 +30,42 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
   Senza SMTP configurato il link compare in pagina da consegnare a mano. `imposta_pwd.py` resta per
   l'emergenza da riga di comando.
 - **Moduli e pagina iniziale**: dopo il login si atterra su `moduli/home.py` (`ui_home.py`: logo NeWatt e moduli
-  «satellite»). I moduli stanno in `moduli_portale.py` (KPI online, Credito in arrivo). Profilazione **per modulo**
+  «satellite»). I moduli stanno in `moduli_portale.py` (KPI e Credito online). Profilazione **per modulo**
   in `kpi_utenti_moduli` (migrazione `kpi006`): una riga = modulo abilitato, con ruolo e società (vuoto = tutto il
   gruppo); **nessuna riga = nessun accesso, mai un ruolo di ripiego**. `kpi_utenti.admin_gruppo` gestisce «Utenti e
   accessi», fuori dai moduli. Le pagine non permesse **non si registrano** (`registro_moduli.moduli_visibili`); ruolo e
   società si rileggono dal DB a ogni giro (cache 1'), mai dalla sessione. `kpi_utenti.ruolo/societa` non comandano più.
+  Nel menu laterale ci sono solo le pagine del **modulo attivo** (`st.session_state["_modulo_attivo"]`, ricavato
+  dall'URL con `registro_moduli.area_di`; se cambia, un solo `st.rerun()` come nella danza del login): le pagine degli
+  altri moduli restano registrate ma nascoste, così i link diretti e i satelliti funzionano.
+- **Modulo Credito** (dicembre 2026; area `"credito"`, profilo proprio in `kpi_utenti_moduli`): Excel mensile
+  «KPI CREDITO», **stesso formato per le tre società**, caricato da admin e caricatori del modulo.
+  - `credito_catalogo.py` — 46 voci del DASHBOARD cercate **per etichetta** (valore a destra o sotto, importo accanto,
+    «originariamente scaduto» dei recovery rate; una riga per anno `SCADUTO_<anno>_*`), 15 riquadri in 3 famiglie
+    (Business, Qualità base clienti, Processo di incasso), KPI del confronto, KPI con obiettivo.
+    **Mese del report = ultimo mese chiuso** (M-1 del file: il file del 02/12 è il report di novembre).
+  - `credito_import.py` — legge SOLO DASHBOARD, DIFFIDE E SOSPENSIONI, PERFORMANCE AGENZIE e i **totali** dell'Aging
+    (somme per fascia e conteggi: nessuna riga di cliente esce dal parser); INSOLUTO SU PORTAFOGLIO non si apre.
+    `verifiche()` confronta i KPI del DASHBOARD con i fogli di dettaglio (✓ quadra / ⚠ da controllare).
+  - `credito_dati.py` — tabelle `credito_caricamenti` / `credito_valori` / `credito_dettaglio` + viste
+    `*_correnti` (migrazione `kpi007`, stessa logica a versioni dei KPI) e `credito_obiettivi` (`kpi008`).
+  - `ui_credito.py` + `moduli/credito_*.py`: Confronto società (ingresso), per società Panoramica / Recupero /
+    Agenzie e agenti, Carica credito, **Obiettivi credito**.
+  - **Obiettivi**: per società × anno × KPI (verso, obiettivo, soglia di attenzione facoltativa), stessa logica pura
+    di `kpi_obiettivi`. Dove c'è un obiettivo compare una **freccia colorata** (`branding.freccia_obiettivo`): ▲/▼ =
+    valore sopra/sotto l'obiettivo, verde in target, giallo tra soglia e obiettivo, rosso fuori obiettivo — nello
+    stato dei riquadri, nelle righe di dettaglio, nella tabella dei recovery rate e nel confronto. I KPI del «mese
+    prima» (`_M2`) usano l'obiettivo del loro `_M1` (`credito_catalogo.codice_obiettivo`): si scrive una volta sola.
 - **BP Migliora rimosso** (decisione utente 01/12/2026): il codice è nella cronologia git, non va ripristinato.
 - **Dati commerciali** (Amministrazione, solo admin: `moduli/dati_commerciali.py` + `kpi_commerciali.py`,
   funzioni pure): **solo** i fogli VENDITE e SWITCH OUT (scelta dell'utente, 01/12/2026) si salvano con
   lo stesso caricamento dei KPI in `kpi_commerciali` (formato lungo, migrazione `kpi005`; per le analisi la
   vista `kpi_commerciali_correnti`). La riga TOTALE è un blocco a parte. Gli altri fogli, compresi quelli con i
   dati dei clienti (SWITCH OUT CON CAUS, CRM FORNITURE…), **non si leggono**. Un Excel per foglio + storico di tutti i mesi.
+- **Gas in Smc**: nel riquadro «Energia venduta» sotto i MWh del gas c'è l'equivalente in Smc, con il PCS
+  convenzionale ARERA 0,03852 GJ/Smc (`kpi_catalogo.SMC_PER_MWH` ≈ 93,46 Smc/MWh); il dato salvato resta in MWh.
 - Test del portale: `test_kpi.py`, `test_commerciali.py`, `test_moduli.py` (accessi), `test_utenti.py`, `test_formato.py`,
-  `test_shell_smoke.py`; Excel fittizio in `dati_prova.workbook_kpi`.
+  `test_shell_smoke.py`, `test_credito.py`; Excel fittizi in `dati_prova.workbook_kpi` e `dati_prova.workbook_credito`.
 
 ## Comandi (dalla cartella `app/`, con il python della venv)
 
@@ -53,7 +76,10 @@ python imposta_pwd.py Nome                            # emergenza: password da r
 ```
 
 Test: **non pytest**, script con `__main__` e righe `OK - ...`, offline e con dati inventati (solo il gate di login
-reale tocca il DB). Ogni harness che simula `auth.ruolo`/`perimetro` simula anche `auth.moduli` e `auth.admin_gruppo`.
+reale tocca il DB). Ogni harness che simula `auth.ruolo`/`perimetro` simula anche `auth.moduli` e `auth.admin_gruppo`;
+`auth.ruolo` e `auth.perimetro` prendono il modulo come secondo argomento (`lambda u, modulo="kpi": …`).
+Sul PC di sviluppo Smart App Control di Windows blocca a tratti la DLL di psycopg («no pq wrapper available»): è un
+blocco locale, si rilancia il test.
 Il dev server e Streamlit Cloud **non ricaricano i moduli importati**: dopo averli toccati si riavvia.
 
 ## Architettura
@@ -62,12 +88,14 @@ Il dev server e Streamlit Cloud **non ricaricano i moduli importati**: dopo aver
 navigation/login è load-bearing) → gate di login → `pg.run()`. Le viste in `moduli/` sono script top-level: niente
 `set_page_config`, login o CSS. Una vista nuova = 1 file + 1 riga in `registro_moduli.MODULI` (campo `area` = modulo).
 `db.py`: psycopg 3 con `prepare_threshold=None` (obbligatorio sul Transaction pooler). Migrazioni `kpi###`: solo
-additive, RLS attiva con policy solo per `kpi_portale`; si applicano PRIMA del push.
+additive, RLS attiva con policy solo per `kpi_portale` (tabelle `kpi_*` e `credito_*`); si applicano PRIMA del push.
 
 ## Riservatezza
 
 Il repo è **pubblico**: nessun numero reale, nome di cliente o agente, segreto. `.xlsx/.csv/.pdf` e `.env` sono
-gitignored. I fogli con i dati dei clienti non si leggono e non si aprono nemmeno per prova.
+gitignored. I fogli con i dati dei clienti non si leggono e non si aprono nemmeno per prova. Nel database del
+Credito non entra nessun dato di cliente (codici, nomi, CF, POD): dall'Aging solo somme e conteggi; restano i nomi
+di agenzie e agenti di PERFORMANCE AGENZIE, come per i dati commerciali.
 
 ## Deploy
 

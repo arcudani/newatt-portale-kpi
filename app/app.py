@@ -36,11 +36,15 @@ branding.apply_base(logo=False)
 branding.applica_tema("newatt")
 branding.enable_altair_theme()
 
+TUTTI_I_MODULI = {"credito": ("admin", None)}       # prima del login: ogni pagina registrata
+NOME_MODULO = {"kpi": "Portale KPI", "credito": "Credito"}
+
 if st.query_params.get("invito"):
     # Link personale dell'email di invito: pagina pubblica per scegliere la
     # password, prima (e al posto) del login. La nav resta chiamata una volta.
     import accesso  # noqa: E402
-    st.navigation(registro_moduli.build_navigation("admin", gruppo=True), position="hidden")
+    st.navigation(registro_moduli.build_navigation("admin", gruppo=True, altri=TUTTI_I_MODULI),
+                  position="hidden")
     branding.barra_portale("Portale di gruppo")
     accesso.pagina_invito(st.query_params["invito"])
     st.stop()
@@ -55,13 +59,24 @@ if _gia_autenticato:
     # Nessun profilo = nessuna pagina del modulo, non «lettore».
     _ruolo, _perimetro = auth.ruolo(_utente), auth.perimetro(_utente)
     _gruppo = auth.admin_gruppo(_utente)
-    pg = st.navigation(registro_moduli.build_navigation(_ruolo, _perimetro, _gruppo), expanded=True)
+    _altri = {"credito": (auth.ruolo(_utente, "credito"), auth.perimetro(_utente, "credito"))}
+    # nel menu laterale solo le pagine del modulo in cui si è entrati
+    _attivo = st.session_state.get("_modulo_attivo", "kpi")
+    pg = st.navigation(registro_moduli.build_navigation(_ruolo, _perimetro, _gruppo, altri=_altri,
+                                                        attivo=_attivo), expanded=True)
+    _area = registro_moduli.area_di(pg.url_path)
+    if _area in NOME_MODULO and _area != _attivo:
+        # si è passati a un altro modulo: un solo rerun ricostruisce il menu sulla stessa pagina
+        st.session_state["_modulo_attivo"] = _area
+        st.rerun()
     _piena = pg.url_path in registro_moduli.URL_PIENE
-    branding.barra_portale("Portale di gruppo" if _piena else "Portale KPI", menu=not _piena)
+    branding.barra_portale("Portale di gruppo" if _piena else NOME_MODULO.get(_attivo, "Portale KPI"),
+                           menu=not _piena)
     st.session_state["_pagina_piena"] = _piena
 else:
     # nav nascosta con TUTTE le pagine: un link profondo sopravvive al login
-    pg = st.navigation(registro_moduli.build_navigation("admin", gruppo=True), position="hidden")
+    pg = st.navigation(registro_moduli.build_navigation("admin", gruppo=True, altri=TUTTI_I_MODULI),
+                       position="hidden")
     branding.barra_portale("Portale di gruppo")
     branding.render_login_hero(tema="newatt")
 

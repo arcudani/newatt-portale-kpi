@@ -1,0 +1,372 @@
+"""
+Test del modulo Credito (nessun DB, nessun dato reale): lettura dell'Excel
+«KPI CREDITO» inventato da dati_prova.workbook_credito, controlli di
+quadratura, riservatezza (nessun dato di cliente), salvataggio in una
+transazione e pagine renderizzate con AppTest.
+
+Esecuzione (da dentro app\\):  .venv\\Scripts\\python.exe test_credito.py
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import date
+
+import pandas as pd
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+
+import auth
+import branding
+import credito_catalogo as cc
+import credito_dati as cd
+import credito_import as ci
+import dati_prova as dp
+import db
+import kpi_dati
+import kpi_obiettivi as ko
+import ui_credito
+
+
+def _imp(**k) -> ci.CreditoImportato:
+    return ci.leggi(dp.workbook_credito(**k), "KPI CREDITO prova.xlsx")
+
+
+def test_lettura():
+    imp, attesi = _imp(), dp.valori_credito_prova()
+    assert (imp.societa, imp.data_rif, imp.anno, imp.mese) == ("gazel", date(2026, 12, 2), 2026, 11), \
+        "file del 02/12 = report di novembre"
+    assert not imp.mancanti and not imp.avvisi, imp.avvisi
+    for k, v in attesi.items():
+        assert imp.valori.get(k) == v, (k, imp.valori.get(k), v)
+    assert imp.periodo_diffide == "Periodo di riferimento 1-10 a 1-12"
+    v = ci.verifiche(imp.valori, imp.dettaglio, imp.testi)
+    assert v == {"cash_risk": ("ok", "quadra con l'Aging"), "scaduto": ("ok", "quadra con le agenzie"),
+                 "diffide": ("ok", "quadra con Diffide e sospensioni")}, v
+    blocchi = {d["blocco"] for d in imp.dettaglio if d["foglio"] == ci.F_AGENZIE}
+    assert blocchi == {"Storico", "Periodo 2"}, blocchi
+    righe = dict((k, (val, t)) for k, val, t in ci.righe_valori(imp))
+    assert righe["PERIODO_DIFFIDE"] == (None, imp.periodo_diffide)
+    print("OK - lettura: KPI per etichetta (valore, importo, scaduto di partenza), mese del report = M-1, "
+          "dettaglio a blocchi, controlli che quadrano")
+
+
+def test_riservatezza():
+    imp = _imp()
+    tutto = repr(imp.__dict__)
+    for vietato in ("Cliente Finto", "C001", "C002", "XXXFNT", "NON LEGGERE", "999"):
+        assert vietato not in tutto, vietato
+    aging = [d for d in imp.dettaglio if d["foglio"] == ci.F_AGING]
+    assert {d["nome"] for d in aging} == {"Totale"}, "dall'Aging solo totali"
+    tot = {d["colonna"]: d["valore"] for d in aging}
+    assert tot["Clienti con scaduto"] == 2 and tot["Clienti con piano di rientro"] == 1
+    assert tot["Scaduto Attuale"] == 15_500 and tot["30 gg"] == 3_000
+    assert {d["foglio"] for d in imp.dettaglio} == {ci.F_DIFFIDE, ci.F_AGENZIE, ci.F_AGING}
+    print("OK - riservatezza: dall'Aging solo somme e conteggi, INSOLUTO SU PORTAFOGLIO mai letto")
+
+
+def test_file_anomali():
+    for titolo, segno in (("KPI MONITORING GAZEL OTTOBRE 2026", "Carica KPI"),):
+        try:
+            _imp(titolo=titolo)
+            raise AssertionError("il file dei KPI direzionali va rifiutato")
+        except ci.ImportCreditoError as e:
+            assert segno in str(e)
+    try:
+        _imp(togli=tuple(v.codice for v in cc.VOCI[:30]))
+        raise AssertionError("troppe voci mancanti: non è il file giusto")
+    except ci.ImportCreditoError as e:
+        assert "mancano 30 indicatori" in str(e)
+    try:
+        ci.leggi(b"non sono un excel", "x.xlsx")
+        raise AssertionError("file illeggibile")
+    except ci.ImportCreditoError:
+        pass
+    imp = _imp(togli=("PEC_PCT",))
+    assert imp.mancanti == ["PEC_PCT"] and imp.valori["PEC_PCT"] is None
+    assert any("PERCENTUALE CLIENTI CON INDIRIZZO PEC" in a for a in imp.avvisi)
+    # etichette doppie (come nel file di prova): seconda riga = «contando gli SDD», con avviso
+    imp = _imp(doppie=True)
+    att = dp.valori_credito_prova()
+    assert imp.valori["SMS2_SDD_M1_PCT"] == att["SMS2_SDD_M1_PCT"]
+    assert imp.valori["SMS2_M1_PCT"] == att["SMS2_M1_PCT"]
+    assert sum("compare due volte" in a for a in imp.avvisi) == 2 and imp.testi.get(ci.NOTA_SOLLECITI)
+    assert ci.verifiche(imp.valori, imp.dettaglio, imp.testi)["solleciti"][0] == "ko"
+    imp = _imp(agenzie=False)
+    assert "Manca il foglio PERFORMANCE AGENZIE." in imp.avvisi
+    # società fuori dal titolo: la sceglie chi carica
+    assert _imp(titolo="KPI CREDITO").societa is None
+    print("OK - file anomali: KPI direzionali e file sbagliati rifiutati, voci mancanti ed etichette "
+          "doppie segnalate, società da scegliere se manca nel titolo")
+
+
+def test_controlli_che_non_quadrano():
+    v = dp.valori_credito_prova()
+    v.update(CASH_RISK_60=13_000.0, RIMBORSI_PCT=0.02, CESSAZIONI_PCT=0.02, RR_M1_CASH=1.0)
+    imp = _imp(valori=v)
+    ver = ci.verifiche(imp.valori, imp.dettaglio, imp.testi)
+    assert ver["cash_risk"][0] == "ko" and "13.000 €" in ver["cash_risk"][1], ver["cash_risk"]
+    assert ver["eventi"][0] == "ko" and ver["recovery_m1"][0] == "ko"
+    assert sum(a.startswith("Controllo:") for a in imp.avvisi) == 3, imp.avvisi
+    v = dp.valori_credito_prova()
+    v["SCADUTO_EUR"] = 90_000.0               # né le agenzie né la somma per anno
+    ver = ci.verifiche(_imp(valori=v).valori, _imp(valori=v).dettaglio)
+    assert ver["scaduto"][0] == "ko"
+    print("OK - controlli: Aging, eventi uguali, recovery del mese e scaduto per anno segnalati")
+
+
+def test_catalogo():
+    assert cc.sposta(2026, 1, -1) == (2025, 12) and cc.sposta(2026, 12, 1) == (2027, 1)
+    assert cc.testo_rif("M-1", 2026, 11) == "novembre 2026"
+    assert cc.testo_rif("M-2", 2026, 1) == "dicembre 2025"
+    assert cc.testo_rif("M", 2026, 11).startswith("dicembre 2026")
+    assert len({v.codice for v in cc.VOCI}) == len(cc.VOCI), "codici unici"
+    for t in cc.TESSERE:
+        assert t.famiglia in cc.FAMIGLIE
+        assert t.codice in cc.PER_CODICE, t.codice
+        for _, codice in t.righe:
+            assert codice in cc.PER_CODICE or codice.endswith(("_EUR", "_CASH", "_BASE")), codice
+    for codice, _, direzione in cc.CONFRONTO:
+        assert codice in cc.PER_CODICE and direzione in (1, -1), codice
+    print("OK - catalogo: mesi del report, codici unici, riquadri e confronto su voci esistenti")
+
+
+def test_obiettivi_logica():
+    alto, basso = (1, 0.85, 0.80), (-1, 0.08, None)
+    assert cc.esito_obiettivo(0.90, alto) == ("ok", "▲") and cc.esito_obiettivo(0.85, alto) == ("ok", "●")
+    assert cc.esito_obiettivo(0.82, alto) == ("warn", "▼"), "tra soglia e obiettivo"
+    assert cc.esito_obiettivo(0.70, alto) == ("crit", "▼")
+    # più basso è meglio: sotto l'obiettivo è verde, sopra è rosso (senza soglia)
+    assert cc.esito_obiettivo(0.05, basso) == ("ok", "▼") and cc.esito_obiettivo(0.10, basso) == ("crit", "▲")
+    assert cc.esito_obiettivo(None, alto) is None and cc.esito_obiettivo(0.5, None) is None
+    codici = [c for _, c in cc.CON_OBIETTIVO]
+    assert len(codici) == len(set(codici)) and all(c in cc.PER_CODICE for c in codici)
+    assert all(f in cc.FAMIGLIE for f, _ in cc.CON_OBIETTIVO)
+    assert {t.codice for t in cc.TESSERE} <= set(codici), "ogni riquadro può avere un obiettivo"
+    assert {c for c, _, _ in cc.CONFRONTO} <= set(codici) and not any("_M2" in c for c in codici)
+    for t in cc.TESSERE:
+        assert cc.direzione(t.codice) == t.direzione, t.codice
+    for c, _, d in cc.CONFRONTO:
+        assert cc.direzione(c) == d, c
+    # il «mese prima» usa l'obiettivo del mese
+    ob = {"RR_M1_PCT": alto}
+    assert cc.obiettivo_di(ob, "RR_M2_PCT") == alto and cc.obiettivo_di(ob, "RR_PORT_PCT") is None
+    assert cc.obiettivo_di({}, "RR_M1_PCT") is None and cc.obiettivo_di(None, "RR_M1_PCT") is None
+    # riquadro: stato dal semaforo, freccia sull'obiettivo e sulle righe di dettaglio
+    imp = _imp()
+    t = cc.PER_TESSERA["RR_PORT_PCT"]
+    v = imp.valori["RR_PORT_PCT"]
+    obiettivi = {"RR_PORT_PCT": (1, v + 0.05, v - 0.01), "RR_M1_PCT": (1, 0.0, None)}
+    vm = ui_credito.modello(t, imp.valori, {}, [], 2026, 11, obiettivi=obiettivi)
+    assert vm["stato"] == "warn" and vm["obiettivo"][:2] == ("warn", "▼") and "label_stato" not in vm
+    assert vm["obiettivo"][2].startswith("Obiettivo 2026: ≥ ") and "attenzione sotto" in vm["obiettivo"][2]
+    assert vm["split_segno"]["Nel mese"][:2] == ("ok", "▲") and vm["split_segno"]["Nel mese prima"][0] == "ok"
+    assert "Cash recuperato" not in vm["split_segno"], "gli importi di dettaglio non hanno obiettivo"
+    html = branding.riquadro_kpi(vm)
+    assert html.count("class='mg-ob ok'") == 2 and "class='mg-ob warn'" in html and "mg-st warn" in html
+    senza = ui_credito.modello(t, imp.valori, {}, [], 2026, 11)
+    assert senza["stato"] == "bp" and "obiettivo" not in senza and not senza["split_segno"]
+    assert "mg-ob" not in branding.riquadro_kpi(senza)
+    print("OK - obiettivi: verde/giallo/rosso secondo il verso, freccia sopra/sotto, M-2 con l'obiettivo "
+          "di M-1, riquadri e righe di dettaglio")
+
+
+class _Cur:
+    def __init__(self, log):
+        self.log = log
+
+    def execute(self, sql, p=None):
+        self.log.append(("execute", " ".join(sql.split()), p))
+
+    def executemany(self, sql, righe):
+        self.log.append(("executemany", " ".join(sql.split()), list(righe)))
+
+    def fetchone(self):
+        return {"id": 7}
+
+
+class _Conn:
+    def __init__(self):
+        self.log, self.transazioni = [], 0
+
+    @contextmanager
+    def transaction(self):
+        self.transazioni += 1
+        yield
+
+    def cursor(self):
+        return _Cur(self.log)
+
+    def execute(self, sql, p=None):
+        self.log.append(("execute", " ".join(sql.split()), p))
+
+
+def test_salvataggio():
+    imp, conn = _imp(), _Conn()
+    orig = db.connect
+
+    @contextmanager
+    def finta(**k):
+        assert k.get("base") == "newatt"
+        yield conn
+    db.connect = finta
+    try:
+        assert cd.salva_caricamento(imp, "gazel", 2026, 11, "f.xlsx", "Tester", "") == 7
+        cd.annulla_caricamento(7, "Tester")
+    finally:
+        db.connect = orig
+    assert conn.transazioni == 2, "una transazione per salvataggio e una per l'annullo"
+    car, val, det, ann = conn.log
+    assert "INTO public.credito_caricamenti" in car[1] and car[2][:4] == ("gazel", 2026, 11, date(2026, 12, 2))
+    assert len(val[2]) == len(ci.righe_valori(imp)) and all(r[0] == 7 for r in val[2])
+    assert len(det[2]) == len(imp.dettaglio) and "INTO public.credito_dettaglio" in det[1]
+    assert ann[1].startswith("UPDATE public.credito_caricamenti SET annullato = true") and ann[2][1] == 7
+    # obiettivi: solo le righe cambiate, in una transazione
+    conn = _Conn()
+    db.connect = finta
+    try:
+        scrivere, cancellare = ko.calcola_modifiche(
+            {"SDD_PCT": (1, 0.7, None), "PEC_PCT": (1, 0.1, None), "KO_CREDITO_PCT": (-1, 0.05, None)},
+            {"SDD_PCT": (1, 0.75, 0.7), "PEC_PCT": (1, None, None), "KO_CREDITO_PCT": (-1, 0.05, None)})
+        cd.salva_obiettivi("gazel", 2026, scrivere, cancellare, "Tester")
+    finally:
+        db.connect = orig
+    assert conn.transazioni == 1 and len(conn.log) == 2
+    assert conn.log[0][2] == [("gazel", 2026, "SDD_PCT", 1, 0.75, 0.7, "Tester")], conn.log[0][2]
+    assert "ON CONFLICT (societa, anno, codice) DO UPDATE" in conn.log[0][1]
+    assert conn.log[1][1].startswith("DELETE FROM public.credito_obiettivi") and \
+        conn.log[1][2] == ("gazel", 2026, ["PEC_PCT"])
+    print("OK - salvataggio: caricamento, KPI e dettaglio in una transazione; annullo = versione esclusa; "
+          "obiettivi: solo le righe cambiate")
+
+
+def _df_credito(imp, societa="gazel"):
+    comuni = {"societa": societa, "anno": imp.anno, "mese": imp.mese, "data_rif": pd.Timestamp(imp.data_rif),
+              "caricamento_id": 1}
+    val = pd.DataFrame([{**comuni, "caricato_il": pd.Timestamp("2026-12-04 09:00", tz="UTC"),
+                         "caricato_da": "Tester", "codice": k, "valore": v, "testo": t}
+                        for k, v, t in ci.righe_valori(imp)])
+    val["valore"] = pd.to_numeric(val["valore"], errors="coerce").astype(float)
+    det = pd.DataFrame([{**comuni, **r} for r in imp.dettaglio])
+    det["valore"] = pd.to_numeric(det["valore"], errors="coerce").astype(float)
+    car = pd.DataFrame([{"id": 1, "societa": societa, "anno": imp.anno, "mese": imp.mese,
+                         "data_rif": pd.Timestamp(imp.data_rif), "titolo_excel": imp.titolo,
+                         "file_nome": "f.xlsx", "n_valori": imp.n_valori, "caricato_da": "Tester",
+                         "caricato_il": pd.Timestamp("2026-12-04 09:00", tz="UTC"), "annullato": False,
+                         "note": ""}])
+    return val, det, car
+
+
+def _df_obiettivi(obiettivi: dict, societa="gazel", anno=2026) -> pd.DataFrame:
+    return pd.DataFrame([{"societa": societa, "anno": anno, "codice": c, "direzione": d, "obiettivo": ob,
+                          "soglia": so, "aggiornato_da": "Tester",
+                          "aggiornato_il": pd.Timestamp("2026-12-01 10:00", tz="UTC")}
+                         for c, (d, ob, so) in obiettivi.items()], columns=cd.COLONNE_OBIETTIVI)
+
+
+def _pagina(pagina: str, ruolo: str = "admin", perimetro=("lifegate", "gazel", "migliora"),
+            obiettivi=None) -> AppTest:
+    st.cache_data.clear()
+    val, det, car = _df_credito(_imp())
+    ob = _df_obiettivi(obiettivi or {})
+    vuoto = lambda cols: pd.DataFrame(columns=cols)  # noqa: E731
+    orig = (auth.require_login, auth.ruolo, auth.perimetro, auth.moduli, auth.admin_gruppo,
+            cd.carica_valori, cd.carica_dettaglio, cd.carica_caricamenti, kpi_dati.carica_valori,
+            cd.carica_obiettivi)
+    cd.carica_obiettivi = lambda s: ob[ob["societa"] == s]
+    auth.require_login = lambda: "Tester"
+    auth.ruolo = lambda u, modulo="kpi": ruolo if modulo == "credito" else ""
+    auth.perimetro = lambda u, modulo="kpi": list(perimetro) if modulo == "credito" else []
+    auth.moduli = lambda u: ["credito"]
+    auth.admin_gruppo = lambda u: False
+    cd.carica_valori = lambda s: val if s == "gazel" else vuoto(cd.COLONNE_VALORI)
+    cd.carica_dettaglio = lambda s: det if s == "gazel" else vuoto(cd.COLONNE_DETTAGLIO)
+    cd.carica_caricamenti = lambda s=None: car
+    kpi_dati.carica_valori = lambda s: vuoto(kpi_dati.COLONNE_VALORI)
+    try:
+        at = AppTest.from_file("app.py", default_timeout=120)
+        at.session_state["authentication_status"] = True
+        at.session_state["utente_autenticato"] = "Tester"
+        at.run()
+        at.switch_page(pagina)
+        at.run()
+        return at
+    finally:
+        (auth.require_login, auth.ruolo, auth.perimetro, auth.moduli, auth.admin_gruppo,
+         cd.carica_valori, cd.carica_dettaglio, cd.carica_caricamenti, kpi_dati.carica_valori,
+         cd.carica_obiettivi) = orig
+
+
+def _testo(at) -> str:
+    return " ".join(str(x.value) for x in [*at.markdown, *at.error, *at.info, *at.warning, *at.caption])
+
+
+def test_pagine():
+    for pagina, segni in (
+            ("moduli/credito_gruppo.py", ("Credito · Confronto società", "report novembre 2026", "non caricato")),
+            ("moduli/credito_gazel.py", ("Credito · Gazel · Panoramica", "Cash at risk", "quadra con l&#x27;Aging",
+                                         "Aging dello scaduto")),
+            ("moduli/credito_gazel_recupero.py", ("Recovery rate", "Diffide, sospensioni")),
+            ("moduli/credito_gazel_agenzie.py", ("Agenzie e agenti",)),
+            ("moduli/credito_lifegate.py", ("Credito · LifeGate Energy",)),
+            ("moduli/carica_credito.py", ("Nuovo caricamento",)),
+            ("moduli/obiettivi_credito.py", ("Obiettivi credito", "LifeGate Energy · obiettivi"))):
+        at = _pagina(pagina)
+        assert not at.exception, (pagina, [str(e.value)[:400] for e in at.exception])
+        t = _testo(at).replace("'", "&#x27;")
+        for s in segni:
+            assert s in t or s.replace("&#x27;", "'") in _testo(at), (pagina, s)
+    # nel menu solo le pagine del Credito (modulo attivo)
+    at = _pagina("moduli/credito_gazel.py")
+    assert at.session_state["_modulo_attivo"] == "credito"
+    # lettore: niente caricamento
+    at = _pagina("moduli/credito_gazel.py", ruolo="lettore", perimetro=("gazel",))
+    assert not at.exception and "Credito · Gazel · Panoramica" in _testo(at)
+    print("OK - pagine: confronto, panoramica con controlli, recupero, agenzie, società vuota, caricamento "
+          "e obiettivi")
+
+
+def test_frecce_nelle_pagine():
+    att = dp.valori_credito_prova()
+    obiettivi = {"SCADUTO_PCT": (-1, att["SCADUTO_PCT"] - 0.01, None),          # sopra: rosso
+                 "RR_PORT_PCT": (1, att["RR_PORT_PCT"] - 0.01, None),           # sopra: verde
+                 "RR_M1_PCT": (1, att["RR_M1_PCT"] + 0.02, att["RR_M1_PCT"] - 0.01)}    # giallo
+    # senza obiettivi: nessuna freccia, la tabella recovery senza colonne vuote
+    at = _pagina("moduli/credito_gruppo.py")
+    assert "mg-ob" not in _testo(at).replace(".mg-ob", "") and "Nessun obiettivo definito" in _testo(at)
+    at = _pagina("moduli/credito_gazel_recupero.py")
+    assert "Obiettivo" not in list(at.dataframe[0].value.columns)
+    # con gli obiettivi
+    at = _pagina("moduli/credito_gruppo.py", obiettivi=obiettivi)
+    t = _testo(at)
+    assert not at.exception and "class='mg-ob crit'" in t and "class='mg-ob ok'" in t and "· obiettivo ≤ " in t
+    at = _pagina("moduli/credito_gazel.py", obiettivi=obiettivi)
+    t = _testo(at)
+    assert not at.exception and "mg-st crit" in t and "mg-st ok" in t and "Obiettivo 2026: ≥ " in t
+    at = _pagina("moduli/credito_gazel_recupero.py", obiettivi=obiettivi)
+    assert not at.exception, [str(e.value)[:300] for e in at.exception]
+    tab = at.dataframe[0].value
+    tab = tab.data if hasattr(tab, "data") else tab
+    esiti = dict(zip(tab["Perimetro"], tab["Rispetto all'obiettivo"]))
+    assert esiti["Portafoglio"].startswith("▲ +1,0 pp") and esiti["Portafoglio"].endswith("in target")
+    assert esiti["Mese"].startswith("▼ -2,0 pp") and esiti["Mese"].endswith("da attenzionare")
+    assert esiti["Mese prima"] != "—", "il mese prima usa l'obiettivo del mese"
+    assert esiti["Attivi, esclusi ultimi 2 mesi"] == "—"
+    # pagina Obiettivi: valori nelle unità di inserimento (%), verso proposto dal catalogo
+    at = _pagina("moduli/obiettivi_credito.py", perimetro=("gazel",), obiettivi=obiettivi)
+    assert not at.exception, [str(e.value)[:300] for e in at.exception]
+    assert "3 KPI con obiettivo per 2026" in _testo(at)
+    print("OK - frecce: assenti senza obiettivi; con gli obiettivi nel confronto, nei riquadri e nella "
+          "tabella recovery; pagina Obiettivi")
+
+
+if __name__ == "__main__":
+    test_lettura()
+    test_riservatezza()
+    test_file_anomali()
+    test_controlli_che_non_quadrano()
+    test_catalogo()
+    test_obiettivi_logica()
+    test_salvataggio()
+    test_pagine()
+    test_frecce_nelle_pagine()
+    print("\nTutti i test del Credito OK")

@@ -90,10 +90,10 @@ def _pagina_utenti(ruolo: str = "admin", azioni=None):
             utenti.invia_email, utenti.segna_email_inviata, config.mail_from, config.smtp_login,
             config.smtp_key)
     auth.require_login = lambda: "Daniele"
-    auth.ruolo = lambda u: ruolo
+    auth.ruolo = lambda u, modulo="kpi": (ruolo) if modulo == "kpi" else ""
     auth.moduli = lambda u: ["kpi"]
     auth.admin_gruppo = lambda u: True
-    auth.perimetro = lambda u: ["lifegate", "gazel", "migliora"]
+    auth.perimetro = lambda u, modulo="kpi": (["lifegate", "gazel", "migliora"]) if modulo == "kpi" else []
     utenti.elenco = _righe
     utenti.crea_utente = lambda *a: (creati.append(a), ("tok123", SCADE))[1]
     utenti.invia_email = lambda *a: inviati.append(a)

@@ -122,7 +122,7 @@ def require_login() -> str:
     else:
         with st.sidebar, st.container(key="mg_logout"):
             st.caption(f"👤 **{st.session_state.get('name', utente)}** · "
-                       f"{ETICHETTA_RUOLO.get(ruolo(utente), 'nessun profilo')}")
+                       f"{ETICHETTA_RUOLO.get(ruolo(utente, st.session_state.get('_modulo_attivo', 'kpi')), 'nessun profilo')}")
             authenticator.logout("Esci", location="main")
     return utente
 

@@ -13,6 +13,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import auth
+import credito_dati as cd
 import dati_prova as dp
 import db
 import kpi_dati
@@ -73,6 +74,20 @@ def test_pagine_registrate():
             assert all(m.area in ("kpi", "gruppo") for m in rm.moduli_visibili(ruolo, None, gruppo))
     assert rm.url_di(rm.PER_CODICE["HM"]) == "/" and rm.url_di(rm.PER_CODICE["G0"]) == "/panoramica"
     assert sum(m.default for m in rm.MODULI) == 1 and rm.URL_PIENE == {"", "utenti"}
+    # Credito: pagine per ruolo e società del SUO profilo, indipendenti dai KPI
+    cr = {"credito": ("lettore", ["lifegate"])}
+    assert _codici("", [], altri=cr) == {"HM", "C0", "CLP", "CLR", "CLA"}
+    assert {"CU", "CO"} <= _codici("", [], altri={"credito": ("caricatore", ["gazel"])}), \
+        "chi carica definisce anche gli obiettivi"
+    assert _codici("lettore", ["gazel"], altri={"credito": ("", [])}) == {"HM", "G0", "GZ", "GZ2"}
+    tutte = _codici("admin", ["lifegate", "gazel", "migliora"],
+                    altri={"credito": ("admin", ["lifegate", "gazel", "migliora"])})
+    assert {"C0", "CU", "CO", "CGP", "CMA"} <= tutte
+    assert rm.area_di("credito-gazel-recupero") == "credito" and rm.area_di("panoramica") == "kpi"
+    # nel menu solo le pagine del modulo attivo: le altre registrate ma nascoste
+    nav = rm.build_navigation("admin", ["gazel"], altri={"credito": ("admin", ["gazel"])}, attivo="credito")
+    conta = {sez: len(pp) for sez, pp in nav.items()}
+    assert conta == {"": 7, "Gruppo NeWatt": 1, "Gazel": 3, "Dati": 2}, conta    # le 6 KPI nascoste in ""
     for m in mp.MODULI:
         assert not m.online or m.ingresso in rm.PER_CODICE, "un modulo online ha una pagina d'ingresso"
     print("OK - pagine registrate per profilo: niente ripieghi, utenti solo al gruppo")
@@ -80,8 +95,13 @@ def test_pagine_registrate():
 
 def _app(utente: str, pagina: str | None = None, sessione=None) -> AppTest:
     st.cache_data.clear()
-    orig = (auth.require_login, kpi_dati.carica_valori, kpi_dati.carica_obiettivi)
+    orig = (auth.require_login, kpi_dati.carica_valori, kpi_dati.carica_obiettivi,
+            cd.carica_valori, cd.carica_dettaglio, cd.carica_caricamenti, cd.carica_obiettivi)
     auth.require_login = lambda: utente
+    cd.carica_obiettivi = lambda s: pd.DataFrame(columns=cd.COLONNE_OBIETTIVI)
+    cd.carica_valori = lambda s: pd.DataFrame(columns=cd.COLONNE_VALORI)
+    cd.carica_dettaglio = lambda s: pd.DataFrame(columns=cd.COLONNE_DETTAGLIO)
+    cd.carica_caricamenti = lambda s=None: pd.DataFrame(columns=cd.COLONNE_CARICAMENTI)
     kpi_dati.carica_valori = lambda s: dp.valori_kpi_df().iloc[0:0]
     kpi_dati.carica_obiettivi = lambda s: pd.DataFrame(columns=kpi_dati.COLONNE_OBIETTIVI)
     try:
@@ -97,7 +117,8 @@ def _app(utente: str, pagina: str | None = None, sessione=None) -> AppTest:
                 at.run()
             return at
     finally:
-        auth.require_login, kpi_dati.carica_valori, kpi_dati.carica_obiettivi = orig
+        (auth.require_login, kpi_dati.carica_valori, kpi_dati.carica_obiettivi,
+         cd.carica_valori, cd.carica_dettaglio, cd.carica_caricamenti, cd.carica_obiettivi) = orig
 
 
 def _testo(at) -> str:
@@ -109,21 +130,21 @@ def test_home():
     t = _testo(at)
     assert not at.exception, [str(e.value)[:300] for e in at.exception]
     assert "Ciao Mario, dove vuoi entrare?" in t and "nw-sole" in t and "Portale di gruppo" in t
-    assert "nw-sat entra" in t and ">KPI<" in t and "nw-sat arrivo" in t and ">Credito<" in t
+    assert "nw-sat entra" in t and ">KPI<" in t and ">Credito<" in t and "nw-sat arrivo" not in t
     link = [x.proto.label for x in at.get("page_link")]
-    assert link == ["Entra in KPI", "Utenti e accessi"], link
+    assert link == ["Entra in KPI", "Entra in Credito", "Utenti e accessi"], link
     # non abilitato: lucchetto e nessun collegamento
     at = _app("Solo_credito")
     t = _testo(at)
-    assert not at.exception and "nw-sat lucchetto" in t and "nw-sat entra" not in t.replace(ui_home.css(2), "")
-    assert not at.get("page_link"), "satellite bloccato e nessun accesso agli utenti"
+    assert not at.exception and "nw-sat lucchetto" in t and "nw-sat entra" in t
+    assert [x.proto.label for x in at.get("page_link")] == ["Entra in Credito"],         "KPI bloccato, Credito aperto, nessun accesso agli utenti"
     at = _app("Solo_kpi", sessione={"name": "<b>x</b> y"})
     assert "Ciao &lt;b&gt;x&lt;/b&gt;" in _testo(at), "nome sempre con escape"
     assert [x.proto.label for x in at.get("page_link")] == ["Entra in KPI"]
     for n in (1, 2, 3, 6):
         p = ui_home.posizioni(n)
         assert len(set(p)) == n and all(10 < x < 90 and 0 < y < 100 for x, y in p), "spazio per i moduli futuri"
-    assert [mp.stato(m, []) for m in mp.MODULI] == ["lucchetto", "arrivo"]
+    assert [mp.stato(m, []) for m in mp.MODULI] == ["lucchetto", "lucchetto"]
     print("OK - pagina iniziale: satelliti entra / lucchetto / in arrivo, utenti solo al gruppo")
 
 
@@ -156,6 +177,15 @@ def test_nessun_accesso_abusivo():
     assert "Cruscotto KPI · Gazel" in _arriva("Solo_kpi", "moduli/kpi_gazel.py"), "controprova: chi può entra"
     assert "Cruscotto KPI · LifeGate" not in _arriva("Solo_kpi", "moduli/kpi_lifegate.py"), "società fuori perimetro"
     assert "Chi entra, in quali moduli" not in _arriva("Due", "moduli/utenti_accessi.py", vecchia)
+    # Credito: stesso controllo, con il ruolo e le società del profilo Credito
+    assert "Credito · Gazel" not in _arriva("Solo_kpi", "moduli/credito_gazel.py", vecchia)
+    assert "Credito · LifeGate Energy" in _arriva("Due", "moduli/credito_lifegate.py"), "controprova"
+    assert "Credito · Gazel" not in _arriva("Due", "moduli/credito_gazel.py", vecchia), "fuori perimetro"
+    assert "Nuovo caricamento" not in _arriva("Due", "moduli/carica_credito.py", vecchia), "il lettore non carica"
+    assert "Nuovo caricamento" in _arriva("Solo_credito", "moduli/carica_credito.py"), "controprova admin"
+    assert "Obiettivi credito" not in _arriva("Due", "moduli/obiettivi_credito.py", vecchia), \
+        "il lettore non tocca gli obiettivi"
+    assert "Obiettivi credito" in _arriva("Solo_credito", "moduli/obiettivi_credito.py"), "controprova admin"
     print("OK - nessun accesso abusivo: pagine fuori profilo non aperte, nemmeno con una sessione vecchia")
 
 
