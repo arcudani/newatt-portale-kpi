@@ -4,6 +4,8 @@ kpi007). Ogni Excel caricato è un record in credito_caricamenti con i suoi KPI
 (credito_valori) e il dettaglio aggregato (credito_dettaglio); nulla si
 sovrascrive, vale l'ultima versione non annullata di ogni società e mese.
 Gli obiettivi dei KPI stanno in credito_obiettivi (migrazione kpi008).
+I soli totali dell'Aging servono anche al modulo KPI (riquadro «% Insoluto»:
+ripartizione dello scaduto per anzianità, ripartizione_scaduto).
 Letture con cache di 5 minuti; ogni scrittura la svuota.
 """
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
+import credito_catalogo as cc
 import credito_import as ci
 import db
 
@@ -56,6 +59,58 @@ def carica_caricamenti(societa: str | None = None) -> pd.DataFrame:
         f"SELECT {', '.join(COLONNE_CARICAMENTI)} FROM public.credito_caricamenti {filtro} "
         "ORDER BY id DESC", params, base=BASE)
     return pd.DataFrame(righe, columns=COLONNE_CARICAMENTI)
+
+
+COLONNE_AGING = ["anno", "mese", "data_rif", "colonna", "valore"]
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def carica_aging(societa: str) -> pd.DataFrame:
+    """Solo i totali dell'Aging (una riga per fascia e mese): è quel che serve
+    al riquadro «% Insoluto» del modulo KPI, senza agenzie né agenti."""
+    righe = db.query(
+        f"SELECT {', '.join(COLONNE_AGING)} FROM public.credito_dettaglio_correnti "
+        "WHERE societa = %s AND foglio = %s ORDER BY anno, mese, posizione",
+        (societa, ci.F_AGING), base=BASE)
+    df = pd.DataFrame(righe, columns=COLONNE_AGING)
+    df["valore"] = pd.to_numeric(df["valore"], errors="coerce").astype(float)
+    for c in ("anno", "mese"):
+        df[c] = df[c].astype(int)
+    return df
+
+
+def scegli_ripartizione(aging: pd.DataFrame, anno: int, mese: int) -> dict | None:
+    """Ripartizione dello scaduto per anzianità per il report KPI (anno, mese):
+    l'Aging del report Credito dello stesso mese o, se manca, del mese prima
+    (mai più vecchio: sarebbe un'altra fotografia). Pura.
+    -> {"quote": [(fascia, quota)], "anno", "mese", "data_rif", "prima"} o
+    None; "prima" = le quote dell'Aging del mese precedente a quello scelto
+    ({"quote", "anno", "mese"}) o None, per la variazione di ogni fascia."""
+    def _quote(a, m):
+        sel = aging[(aging["anno"] == a) & (aging["mese"] == m)]
+        if sel.empty:
+            return None, None
+        fasce = {cc.norm(r.colonna): float(r.valore) for r in sel.itertuples() if not pd.isna(r.valore)}
+        data = sel.iloc[0]["data_rif"]
+        return cc.quote_scaduto(fasce), None if pd.isna(data) else pd.Timestamp(data)
+
+    for a, m in ((anno, mese), cc.sposta(anno, mese, -1)):
+        quote, data = _quote(a, m)
+        if quote:
+            pa, pm = cc.sposta(a, m, -1)
+            prima = _quote(pa, pm)[0]
+            return {"quote": quote, "anno": a, "mese": m, "data_rif": data,
+                    "prima": {"quote": prima, "anno": pa, "mese": pm} if prima else None}
+    return None
+
+
+def ripartizione_scaduto(societa: str, anno: int, mese: int) -> dict | None:
+    """scegli_ripartizione sui dati della società; None anche se il database
+    non risponde (il riquadro KPI resta com'è, niente errore)."""
+    try:
+        return scegli_ripartizione(carica_aging(societa), anno, mese)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 COLONNE_OBIETTIVI = ["societa", "anno", "codice", "direzione", "obiettivo", "soglia",
@@ -108,7 +163,7 @@ def salva_obiettivi(societa: str, anno: int, scrivere: list, cancellare: list, u
 
 
 def svuota_cache() -> None:
-    for f in (carica_valori, carica_dettaglio, carica_caricamenti, carica_obiettivi):
+    for f in (carica_valori, carica_dettaglio, carica_caricamenti, carica_obiettivi, carica_aging):
         f.clear()
 
 

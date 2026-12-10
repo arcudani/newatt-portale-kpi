@@ -7,11 +7,15 @@ mese del report scelto, il mese di competenza (M o M-1), il dettaglio per
 commodity o le righe di dettaglio, e il confronto con il report precedente:
   * flussi (EBITDA, fatturato, MWh…): il valore del SOLO mese, ricavato per
     differenza tra due YTD dello stesso anno;
-  * stock e rapporti: la variazione rispetto al report precedente.
+    con tre report di fila anche il confronto con il solo mese prima;
+  * stock e rapporti: la variazione rispetto al report precedente;
+  * righe di dettaglio: la variazione accanto al valore (non per i flussi).
 Semaforo: se per la società e l'anno del report c'è un obiettivo (pagina
 «Obiettivi KPI», tabella kpi_obiettivi) lo stato è In target / Da
 attenzionare / Critico; senza obiettivo resta «Consuntivo» (dato presente) o
 «In attesa» (dato mancante).
+Il riquadro «% Insoluto» porta anche la ripartizione dello scaduto per
+anzianità, dai soli totali dell'Aging del modulo Credito (anzianita_insoluto).
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ import pandas as pd
 import streamlit as st
 
 import branding
+import credito_dati
 import formato as fmt
 import kpi_catalogo as kc
 import kpi_dati
@@ -61,10 +66,62 @@ def _somma(mappa: dict, codici) -> Optional[float]:
     return None if any(v is None for v in vals) else float(sum(vals))
 
 
+def _mese_prima(anno: int, mese: int) -> tuple[int, int]:
+    return (anno - 1, 12) if mese == 1 else (anno, mese - 1)
+
+
+def _solo_mese(attuale: dict, precedente: Optional[dict], codici) -> Optional[tuple]:
+    """Valore del SOLO mese di competenza di un flusso da inizio anno:
+    (valore, anno, mese). A gennaio è il dato stesso; negli altri mesi la
+    differenza con il report del mese prima; None se quel report manca."""
+    v, comp = _somma(attuale, codici), attuale.get(codici[0])
+    if v is None or comp is None:
+        return None
+    if comp[3] == 1:
+        return v, comp[2], comp[3]
+    p = _somma(precedente, codici) if precedente else None
+    pc = precedente.get(codici[0]) if precedente else None
+    if p is None or pc is None or (pc[2], pc[3]) != (comp[2], comp[3] - 1):
+        return None
+    return v - p, comp[2], comp[3]
+
+
+def delta_breve(diff: float, prima: Optional[float], unita: str, direzione: int) -> tuple[str, str]:
+    """Variazione compatta per le righe di dettaglio: (testo, tono).
+    Percentuali in punti («▲ +0,3 pp»), il resto in variazione relativa
+    («▼ -1,2%»); «=» se arrotondata è zero. Tono dal verso del KPI."""
+    if unita == "%":
+        arrotondato, testo = round(diff * 100, 1), f"{fmt.segno(diff, fmt._it(diff * 100, 1))} pp"
+    elif prima:
+        rel = diff / abs(prima)
+        arrotondato, testo = round(rel * 100, 1), fmt.pct_segno(rel, 1)
+    else:
+        arrotondato, testo = diff, fmt.formatta_delta(diff, None, unita)
+    if not arrotondato:
+        return "=", "neutro"
+    tono = "neutro" if direzione == 0 else "buono" if diff * direzione > 0 else "cattivo"
+    return f"{'▲' if diff > 0 else '▼'} {testo}", tono
+
+
+def _delta_riga(attuale: dict, precedente: dict, codice: str, direzione: int) -> Optional[tuple]:
+    """(testo, tono, suggerimento) della riga di dettaglio rispetto al report
+    precedente; None per i flussi da inizio anno (il confronto è sul riquadro),
+    per le righe con un testo accanto (massimo/minimo) e senza dato prima."""
+    v, p = attuale.get(codice), (precedente or {}).get(codice)
+    if kc.PER_CODICE[codice].natura == "flusso" or not v or not p or v[1]:
+        return None
+    if v[0] is None or p[0] is None or pd.isna(v[0]) or pd.isna(p[0]):
+        return None
+    testo, tono = delta_breve(v[0] - p[0], p[0], PER_UNITA(codice), direzione)
+    return testo, tono, f"rispetto a {mese_lungo(p[2], p[3])}"
+
+
 def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
-            commodity: Optional[str] = None, obiettivo: Optional[tuple] = None) -> dict:
+            commodity: Optional[str] = None, obiettivo: Optional[tuple] = None,
+            prima_ancora: Optional[dict] = None) -> dict:
     """Riquadro di una tessera per il report scelto (attuale) rispetto al
-    report precedente dello stesso anno (precedente, può essere vuoto).
+    report precedente (precedente, può essere vuoto); prima_ancora = il
+    report prima di quello, per confrontare i flussi mese su mese.
     obiettivo = (direzione, obiettivo, soglia) della società per l'anno del
     report: accende il semaforo (non sul dettaglio di una sola commodity)."""
     m = t.misura
@@ -77,7 +134,7 @@ def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
     comp = attuale.get(codici[0])
     vm = {"nome": t.nome, "definizione": t.definizione, "owner": "", "note": [],
           "codice": f"Liv. {'I' if t.livello == 1 else 'II'} · {m.rif}", "split": {},
-          "valore": None, "unita": "", "split_sotto": {}}
+          "valore": None, "unita": "", "split_sotto": {}, "split_delta": {}}
 
     # dettaglio per commodity (lampadina / fiamma) e righe di dettaglio
     for c, codice in t.commodity.items():
@@ -90,6 +147,9 @@ def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
         v_c = attuale.get(codice, (None,))[0]
         if c == "Gas" and PER_UNITA(codice) == "MWh" and v_c is not None and not pd.isna(v_c):
             vm["split_sotto"][c] = f"≈ {fmt.numero(v_c * kc.SMC_PER_MWH)} Smc"
+        d_riga = _delta_riga(attuale, precedente, codice, t.direzione)
+        if d_riga:
+            vm["split_delta"][c] = d_riga
     if not ripartito:
         for etichetta, codice in t.dettaglio:
             v = attuale.get(codice)
@@ -97,6 +157,9 @@ def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
             if v and v[1]:
                 testo += f" · {v[1]}"
             vm["split"][etichetta] = testo
+            d_riga = _delta_riga(attuale, precedente, codice, t.direzione)
+            if d_riga:
+                vm["split_delta"][etichetta] = d_riga
 
     if comp is not None:
         anno_c, mese_c = comp[2], comp[3]
@@ -152,11 +215,37 @@ def modello(t: kc.Tessera, attuale: dict, precedente: dict, serie: list,
                 freccia = "▲" if diff > 0 else "▼"
                 vm["delta"] = (f"{freccia} {fmt.formatta_delta(diff, diff / abs(prima) if prima else None, m.unita)}"
                                f" vs {MESI_IT[prec_comp[3] - 1]}", tono)
+            else:
+                vm["delta"] = (f"= invariato vs {MESI_IT[prec_comp[3] - 1]}", "neutro")
     elif comp is not None and m.natura == "flusso" and comp[3] == 1:
         vm["note"].insert(0, "Primo mese dell'anno: il dato YTD è il valore del mese.")
 
-    if len([v for v in serie if v is not None]) >= 2 and not ripartito:
-        vm["spark"] = branding.sparkline(serie)
+    # flussi da inizio anno: il confronto è tra i valori dei SOLI mesi
+    # (questo mese vs il mese prima), ricavati per differenza tra i report
+    if m.natura == "flusso":
+        ora = _solo_mese(attuale, precedente, codici)
+        prec_m = _solo_mese(precedente, prima_ancora, codici) if precedente else None
+        if ora and prec_m and (prec_m[1], prec_m[2]) == _mese_prima(ora[1], ora[2]):
+            diff = ora[0] - prec_m[0]
+            nota = f"Nel solo mese di {MESI_IT[ora[2] - 1]}: {_testo_valore(ora[0], m.unita)}"
+            vm["note"] = [n for n in vm["note"] if n != nota and not n.startswith("Primo mese dell'anno")]
+            vm["delta_pre"] = nota
+            if abs(diff) > 1e-12:
+                tono = ("neutro" if t.direzione == 0 else
+                        "buono" if diff * t.direzione > 0 else "cattivo")
+                rel = diff / abs(prec_m[0]) if prec_m[0] else None
+                vm["delta"] = (f"{'▲' if diff > 0 else '▼'} {fmt.formatta_delta(diff, rel, m.unita)}"
+                               f" vs {MESI_IT[prec_m[2] - 1]}", tono)
+            else:
+                vm["delta"] = (f"= invariato vs {MESI_IT[prec_m[2] - 1]}", "neutro")
+
+    if comp is not None and serie:
+        # la serie finisce sul mese di competenza di questo report, un valore per mese
+        # (con il filtro per commodity chi chiama passa la serie di quella commodity)
+        k = comp[2] * 12 + comp[3] - len(serie)
+        mesi = [((k + i) // 12, (k + i) % 12 + 1) for i in range(len(serie))]
+        vm["spark"] = andamento(serie, mesi, m.unita,
+                                "valore di ogni singolo mese" if m.natura == "flusso" else "andamento mensile")
     return vm
 
 
@@ -164,20 +253,82 @@ def PER_UNITA(codice: str) -> str:
     return kc.PER_CODICE[codice].unita
 
 
-def _serie(df: pd.DataFrame, t: kc.Tessera, anno: int, fino_a: int) -> list:
-    """Valori della tessera nei report dell'anno fino al mese scelto: per i
-    flussi il valore di ogni singolo mese, per gli altri il valore puntuale."""
-    out, prima = [], None
-    for mese in range(1, fino_a + 1):
-        mappa = _mappa(df, anno, mese)
-        v = _somma(mappa, t.misure) if mappa else None
-        if t.misura.natura == "flusso" and v is not None:
-            # il primo YTD dell'anno vale «un mese» solo a gennaio: altrimenti
-            # mescolerebbe il cumulato con i valori mensili (finta caduta)
-            out.append(v - prima if prima is not None else (v if mese == 1 else None))
+def anzianita_insoluto(vm: dict, rip: Optional[dict], anno: int, mese: int) -> None:
+    """Completa il riquadro «% Insoluto» con la ripartizione dello scaduto per
+    anzianità (entro 30, 30–60, 60–90, oltre 90 giorni: somma 100%), presa
+    dall'Aging del report Credito dello stesso mese (credito_dati.
+    ripartizione_scaduto). Senza quel report resta una nota che dice da dove
+    arriverà il dettaglio."""
+    if vm.get("valore") is None:
+        return
+    if not rip:
+        vm["note"].append(f"Dettaglio per anzianità (entro 30, 30–60, 60–90, oltre 90 giorni): "
+                          f"compare con il report Credito di {mese_lungo(anno, mese)}.")
+        return
+    data = rip.get("data_rif")
+    sotto = (f"Aging al {data:%d/%m/%Y}" if data is not None
+             else f"Aging del report di {mese_lungo(rip['anno'], rip['mese'])}")
+    prima = rip.get("prima") or {}
+    prima_q = dict(prima.get("quote") or [])
+    voci = []
+    for nome, q in rip["quote"]:
+        d = None
+        if nome in prima_q:      # quote: né bene né male in sé, la variazione resta neutra
+            testo, _ = delta_breve(q - prima_q[nome], prima_q[nome], "%", 0)
+            d = (testo, "neutro", f"rispetto all'Aging del report di {mese_lungo(prima['anno'], prima['mese'])}")
+        voci.append((nome, fmt.pct(q, 1), q, d))
+    vm["ripartizione"] = {"titolo": "Insoluto per anzianità", "sotto": sotto, "voci": voci}
+
+
+MESI_ANDAMENTO = 36      # la linea parte dal primo report caricato; oltre, solo gli ultimi 36 mesi
+
+
+def andamento(serie: list, mesi: list, unita: str, descrizione: str = "andamento mensile") -> str:
+    """Linea dell'andamento di un riquadro: serie = un valore per mese (None
+    se manca), mesi = [(anno, mese)] allineati alla serie. Sotto la linea il
+    primo e l'ultimo mese e che cosa si guarda; al passaggio del mouse i
+    valori mese per mese. Vuota con meno di due mesi."""
+    pieni = [i for i, v in enumerate(serie) if v is not None and not pd.isna(v)]
+    if len(pieni) < 2:
+        return ""
+    testi = " · ".join(f"{fmt.mese_label(*mesi[i])}: {_testo_valore(serie[i], unita)}" for i in pieni)
+    return branding.andamento(serie, fmt.mese_label(*mesi[pieni[0]]), fmt.mese_label(*mesi[-1]),
+                              descrizione, testi)
+
+
+def _serie(df: pd.DataFrame, t: kc.Tessera, anno: int, fino_a: int,
+           commodity: Optional[str] = None, mappe: Optional[dict] = None) -> list:
+    """Andamento della tessera dal primo report caricato a quello scelto (al
+    massimo gli ultimi MESI_ANDAMENTO): un valore per mese di calendario, None
+    dove il report manca, anche a cavallo d'anno. Ogni report caricato
+    aggiunge un punto. Per i flussi da inizio anno è il valore di ogni
+    SINGOLO mese (_solo_mese: differenza con il report del mese prima, per
+    competenza), per gli altri il valore puntuale. commodity = la serie della
+    sola commodity, se la tessera è ripartita; mappe = cache {(anno, mese):
+    _mappa} condivisa tra le tessere della pagina."""
+    codici = (t.commodity[commodity],) if commodity in t.commodity else t.misure
+    mappe = {} if mappe is None else mappe
+    if df.empty:
+        return []
+    fine = anno * 12 + fino_a - 1
+    primo = int((df["anno"] * 12 + df["mese"] - 1).min())
+    inizio = max(primo, fine - MESI_ANDAMENTO + 1)
+    flusso = kc.PER_CODICE[codici[0]].natura == "flusso"
+
+    def _report(k: int) -> dict:
+        if k not in mappe:
+            mappe[k] = _mappa(df, k // 12, k % 12 + 1)
+        return mappe[k]
+
+    out, prec = [], (_report(inizio - 1) if flusso else {})
+    for k in range(inizio, fine + 1):
+        mappa = _report(k)
+        if flusso:
+            solo = _solo_mese(mappa, prec, codici) if mappa else None
+            out.append(None if solo is None else solo[0])
+            prec = mappa
         else:
-            out.append(v)
-        prima = v if v is not None else prima
+            out.append(_somma(mappa, codici) if mappa else None)
     return out
 
 
@@ -287,6 +438,7 @@ def pagina_societa(societa: str, livello: int = 1) -> None:
     attuale = _mappa(df, anno, mese)
     precedenti = [x for x in mesi if x < (anno, mese)]
     precedente = _mappa(df, *precedenti[-1]) if precedenti else {}
+    prima_ancora = _mappa(df, *precedenti[-2]) if len(precedenti) > 1 else {}
 
     righe = df[(df["anno"] == anno) & (df["mese"] == mese)]
     ultimo = righe.iloc[0]
@@ -296,9 +448,13 @@ def pagina_societa(societa: str, livello: int = 1) -> None:
     n_valori = int(righe["valore"].notna().sum())
 
     obiettivi = kpi_dati.obiettivi_anno(societa, anno)
-    modelli = {t.codice: modello(t, attuale, precedente, _serie(df, t, anno, mese), commodity,
-                                 obiettivi.get(t.codice))
+    mappe: dict = {}
+    modelli = {t.codice: modello(t, attuale, precedente, _serie(df, t, anno, mese, commodity, mappe),
+                                 commodity, obiettivi.get(t.codice), prima_ancora)
                for t in kc.TESSERE if t.livello == livello}
+    if "INSOLUTO" in modelli:
+        anzianita_insoluto(modelli["INSOLUTO"], credito_dati.ripartizione_scaduto(societa, anno, mese),
+                           anno, mese)
     conteggi: dict[str, int] = {}
     for vm in modelli.values():
         conteggi[vm["stato"]] = conteggi.get(vm["stato"], 0) + 1
@@ -318,7 +474,12 @@ def pagina_societa(societa: str, livello: int = 1) -> None:
     st.caption("Valori year-to-date del foglio DASHBOARD, tranne le perdite su crediti (stima "
                "dell'intero anno); «M-1» = mese precedente al report "
                "(dati contabili). Per i flussi la nota dà il valore del solo mese, ricavato per "
-               "differenza con il report precedente. Il semaforo si accende sui KPI che hanno un "
+               "differenza con il report precedente. La linea in ogni riquadro è l'andamento mese per "
+               "mese di tutto lo storico caricato: ogni report mensile aggiunge un punto (il primo e "
+               "l'ultimo mese sono scritti sotto, al massimo gli ultimi 36; per i flussi è il valore di ogni singolo mese, non il cumulato): "
+               "passando il mouse sulla linea si leggono i valori. Ogni KPI è confrontato con il mese prima: "
+               "i flussi sul valore del solo mese, le righe di dettaglio con la piccola variazione "
+               "accanto al valore (▲/▼, verde = miglioramento, rosso = peggioramento). Il semaforo si accende sui KPI che hanno un "
                "obiettivo per l'anno (pagina «Obiettivi KPI»); per i flussi da inizio anno "
                "l'obiettivo annuo si confronta in proporzione ai mesi trascorsi.")
     with st.expander(f"Storico dei KPI di Livello {ROMANI[livello]}", expanded=False):
@@ -394,6 +555,7 @@ def panoramica(perimetro: list[str]) -> None:
         anno, mese = mesi[-1]
         attuale = _mappa(df, anno, mese)
         precedente = _mappa(df, *mesi[-2]) if len(mesi) > 1 else {}
+        prima_ancora = _mappa(df, *mesi[-3]) if len(mesi) > 2 else {}
         obiettivi = kpi_dati.obiettivi_anno(societa, anno)
         voci = []
         for codice in TESSERE_PANORAMICA:
@@ -402,7 +564,7 @@ def panoramica(perimetro: list[str]) -> None:
                 t = dataclasses.replace(t, affianco=AFFIANCO_PANORAMICA[codice])
             voci.append((f"G_{societa}_{codice}",
                          modello(t, attuale, precedente, _serie(df, t, anno, mese),
-                                 obiettivo=obiettivi.get(codice)),
+                                 obiettivo=obiettivi.get(codice), prima_ancora=prima_ancora),
                          registro_moduli.PER_SOCIETA_LIVELLO[(societa, t.livello)]))
         _fascia(f"G_{societa}", nome, i, voci, f"report {mese_lungo(anno, mese)}",
                 logo=_logo_societa(societa))

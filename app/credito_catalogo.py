@@ -317,6 +317,32 @@ def esito_obiettivo(valore: Optional[float], obiettivo: Optional[tuple]) -> Opti
 FASCE_AGING = [("30GG", "Entro 30 gg"), ("3060GG", "30–60 gg"), ("6090GG", "60–90 gg"),
                ("90120GG", "90–120 gg"), ("120365GG", "120–365 gg"), ("OLTRE365GG", "Oltre 365 gg")]
 
+# Ripartizione dello scaduto per anzianità nel riquadro «% Insoluto» del modulo
+# KPI: 4 fasce che coprono TUTTO l'Aging, così la somma fa sempre 100%.
+FASCE_INSOLUTO = [("Entro 30 gg", ("30GG",)), ("30–60 gg", ("3060GG",)), ("60–90 gg", ("6090GG",)),
+                  ("Oltre 90 gg", ("90120GG", "120365GG", "OLTRE365GG"))]
+
+
+def quote_scaduto(fasce: dict) -> Optional[list[tuple[str, float]]]:
+    """Quote dello scaduto per anzianità dai totali dell'Aging.
+    fasce = {intestazione normalizzata: importo}. Ritorna [(fascia, quota)]
+    con le quote arrotondate al decimo di punto in modo che la somma sia
+    ESATTAMENTE 100,0% (resti più grandi); None se le fasce mancano, il
+    totale non è positivo o una fascia è negativa (ripartizione senza senso)."""
+    if not any(k in fasce for k, _ in FASCE_AGING):
+        return None
+    importi = [sum(float(fasce.get(k) or 0.0) for k in chiavi) for _, chiavi in FASCE_INSOLUTO]
+    totale = sum(importi)
+    if totale <= 0 or any(x < 0 or x != x for x in importi):
+        return None
+    grezzi = [x / totale * 1000 for x in importi]          # in decimi di punto
+    decimi = [int(g) for g in grezzi]
+    resto = 1000 - sum(decimi)
+    for i in sorted(range(len(decimi)), key=lambda i: grezzi[i] - decimi[i], reverse=True)[:resto]:
+        decimi[i] += 1
+    return [(nome, d / 1000) for (nome, _), d in zip(FASCE_INSOLUTO, decimi)]
+
+
 MESI_IT = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto",
            "settembre", "ottobre", "novembre", "dicembre"]
 

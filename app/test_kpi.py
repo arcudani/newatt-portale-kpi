@@ -16,6 +16,7 @@ from streamlit.testing.v1 import AppTest
 
 import auth
 import branding
+import credito_dati
 import formato as fmt
 import dati_prova as dp
 import kpi_catalogo as kc
@@ -200,15 +201,19 @@ def test_registro_portale():
 
 
 def _portale(pagina: str, ruolo: str = "admin", perimetro=None, valori=None, stato=None,
-             obiettivi=None) -> AppTest:
+             obiettivi=None, aging=None) -> AppTest:
     import streamlit as st
     st.cache_data.clear()
     perimetro = perimetro if perimetro is not None else kc.ORDINE_SOCIETA
     df = valori if valori is not None else dp.valori_kpi_df()
     ob = obiettivi if obiettivi is not None else pd.DataFrame(columns=kpi_dati.COLONNE_OBIETTIVI)
     orig = (auth.require_login, auth.ruolo, auth.perimetro,
-            kpi_dati.carica_valori, kpi_dati.carica_caricamenti, kpi_dati.carica_obiettivi)
+            kpi_dati.carica_valori, kpi_dati.carica_caricamenti, kpi_dati.carica_obiettivi,
+            credito_dati.carica_aging)
     kpi_dati.carica_obiettivi = lambda s: ob[ob["societa"] == s]
+    # l'Aging del modulo Credito (riquadro «% Insoluto»): mai il database vero
+    credito_dati.carica_aging = lambda s: (aging if aging is not None and s == "gazel"
+                                           else pd.DataFrame(columns=credito_dati.COLONNE_AGING))
     auth.require_login = lambda: "Tester"
     auth.ruolo = lambda u, modulo="kpi": (ruolo) if modulo == "kpi" else ""
     auth.moduli = lambda u: ["kpi"]
@@ -228,7 +233,8 @@ def _portale(pagina: str, ruolo: str = "admin", perimetro=None, valori=None, sta
         return at
     finally:
         (auth.require_login, auth.ruolo, auth.perimetro,
-         kpi_dati.carica_valori, kpi_dati.carica_caricamenti, kpi_dati.carica_obiettivi) = orig
+         kpi_dati.carica_valori, kpi_dati.carica_caricamenti, kpi_dati.carica_obiettivi,
+         credito_dati.carica_aging) = orig
 
 
 def _testo(at: AppTest) -> str:
@@ -315,6 +321,169 @@ def test_obiettivi():
           "solo righe cambiate, riquadri e pagina di configurazione")
 
 
+def test_insoluto_per_anzianita():
+    """Riquadro «% Insoluto»: sotto il dettaglio la barra al 100% con le 4
+    fasce di anzianità prese dall'Aging del modulo Credito."""
+    df = dp.valori_kpi_df()
+    ott = ui_kpi._mappa(df, 2026, 10)
+    t = {x.codice: x for x in kc.TESSERE}
+    rip = credito_dati.scegli_ripartizione(dp.aging_prova(2026, 10), 2026, 10)
+    vm = ui_kpi.modello(t["INSOLUTO"], ott, {}, [])
+    ui_kpi.anzianita_insoluto(vm, rip, 2026, 10)
+    voci = vm["ripartizione"]["voci"]
+    assert [(n, x) for n, x, *_ in voci] == [("Entro 30 gg", "19,4%"), ("30–60 gg", "3,2%"),
+                                            ("60–90 gg", "25,8%"), ("Oltre 90 gg", "51,6%")], voci
+    assert round(sum(v[2] for v in voci), 9) == 1.0, "le quote sommano a 100%"
+    assert all(v[3] is None for v in voci), "un solo Aging: nessuna variazione"
+    assert vm["ripartizione"]["sotto"] == "Aging al 03/11/2026"
+    html = branding.riquadro_kpi(vm)
+    assert "class='mg-rip'" in html and "Insoluto per anzianità" in html and "Oltre 90 gg<b>51,6%</b>" in html
+    # senza report Credito: il riquadro dice da dove arriverà il dettaglio
+    senza = ui_kpi.modello(t["INSOLUTO"], ott, {}, [])
+    ui_kpi.anzianita_insoluto(senza, None, 2026, 10)
+    assert "ripartizione" not in senza and any("report Credito di ottobre 2026" in n for n in senza["note"])
+    assert "mg-rip'" not in branding.riquadro_kpi(senza)
+    # dato dell'insoluto mancante: niente ripartizione né nota
+    vuoto = ui_kpi.modello(t["INSOLUTO"], {}, {}, [])
+    ui_kpi.anzianita_insoluto(vuoto, rip, 2026, 10)
+    assert "ripartizione" not in vuoto and len(vuoto["note"]) == 1
+    # pagine: Livello I con e senza Aging, mai negli altri riquadri né nel Livello II
+    con = _testo(_portale("moduli/kpi_gazel.py", aging=dp.aging_prova(2026, 10)))
+    assert con.count("class='mg-rip'") == 1 and "Aging al 03/11/2026" in con and "51,6%" in con
+    prima = _testo(_portale("moduli/kpi_gazel.py", aging=dp.aging_prova(2026, 9, data_rif="2026-10-02")))
+    assert prima.count("class='mg-rip'") == 1 and "Aging al 02/10/2026" in prima, "vale il mese prima"
+    senza = _testo(_portale("moduli/kpi_gazel.py"))
+    assert "class='mg-rip'" not in senza and "report Credito di ottobre 2026" in senza
+    vecchio = _testo(_portale("moduli/kpi_gazel.py", aging=dp.aging_prova(2026, 7)))
+    assert "class='mg-rip'" not in vecchio, "un Aging di tre mesi prima non si mostra"
+    assert "class='mg-rip'" not in _testo(_portale("moduli/kpi_gazel_l2.py", aging=dp.aging_prova(2026, 10)))
+    print("OK - insoluto per anzianità: barra al 100% con 4 fasce dall'Aging del Credito, nota se manca, "
+          "solo nel riquadro % Insoluto")
+
+
+def test_confronto_con_il_mese_prima():
+    """Ogni KPI ha il confronto con il mese prima: stock e rapporti sul valore,
+    flussi da inizio anno sul valore del SOLO mese, righe di dettaglio con la
+    piccola variazione accanto, fasce di anzianità in punti."""
+    t = {x.codice: x for x in kc.TESSERE}
+    df = dp.valori_kpi_df(mesi=((2026, 7, 0.5), (2026, 8, 0.75), (2026, 9, 0.9), (2026, 10, 1.0)))
+    lug, ago, sett, ott = (ui_kpi._mappa(df, 2026, m) for m in (7, 8, 9, 10))
+    # flusso: settembre da solo (ott - sett) contro agosto da solo (sett - ago)
+    v = {m: x["EBITDA"][0] for m, x in ((8, ago), (9, sett), (10, ott))}
+    solo_set, solo_ago = v[10] - v[9], v[9] - v[8]
+    vm = ui_kpi.modello(t["EBITDA"], ott, sett, [], prima_ancora=ago)
+    assert vm["delta_pre"] == f"Nel solo mese di settembre: {ui_kpi._testo_valore(solo_set, '€')}"
+    atteso = fmt.formatta_delta(solo_set - solo_ago, (solo_set - solo_ago) / abs(solo_ago), "€")
+    assert vm["delta"] == (f"▼ {atteso} vs agosto", "cattivo"), vm["delta"]
+    assert not any(n.startswith("Nel solo mese") for n in vm["note"]), "il valore del mese sta nella riga del confronto"
+    html = branding.riquadro_kpi(vm)
+    assert "Nel solo mese di settembre" in html and "class='mg-delta cattivo'" in html
+    # senza il terzo report, o con un buco tra i mesi: resta la nota, nessun confronto inventato
+    for prima_ancora in (None, {}, lug):
+        senza = ui_kpi.modello(t["EBITDA"], ott, sett, [], prima_ancora=prima_ancora)
+        assert "delta" not in senza and any(n.startswith("Nel solo mese di settembre") for n in senza["note"])
+    assert ui_kpi._solo_mese(ott, ago, ("EBITDA",)) is None, "report non consecutivi: mese non ricavabile"
+    # a cavallo d'anno: gennaio (dato YTD) contro dicembre da solo (dic - nov)
+    dfa = dp.valori_kpi_df(mesi=((2026, 12, 0.9), (2027, 1, 1.0), (2027, 2, 0.1)))
+    dic, gen, feb = ui_kpi._mappa(dfa, 2026, 12), ui_kpi._mappa(dfa, 2027, 1), ui_kpi._mappa(dfa, 2027, 2)
+    vm = ui_kpi.modello(t["EBITDA"], feb, gen, [], prima_ancora=dic)
+    assert vm["delta_pre"].startswith("Nel solo mese di gennaio: ") and vm["delta"][0].endswith("vs dicembre")
+    assert not any("Primo mese" in n for n in vm["note"])
+    # stock e rapporti: come prima; valore identico = «invariato», non una riga che sparisce
+    assert ui_kpi.modello(t["PFN"], ott, sett, [])["delta"][0].endswith("vs agosto")
+    assert ui_kpi.modello(t["PFN"], ott, ott, [])["delta"] == ("= invariato vs settembre", "neutro")
+    # righe di dettaglio: variazione accanto al valore, col verso del KPI
+    assert ui_kpi.delta_breve(0.003, 0.05, "%", -1) == ("▲ +0,3 pp", "cattivo")
+    assert ui_kpi.delta_breve(-2.0, 100.0, "N.", 1) == ("▼ -2,0%", "cattivo")
+    assert ui_kpi.delta_breve(1.5, 10.0, "mesi", 1) == ("▲ +15,0%", "buono")
+    assert ui_kpi.delta_breve(0.00001, 0.05, "%", 1) == ("=", "neutro")
+    assert ui_kpi.delta_breve(5.0, 100.0, "N.", 0)[1] == "neutro"
+    churn = ui_kpi.modello(t["CHURN"], ott, sett, [])
+    assert set(churn["split_delta"]) == {"Power", "Gas"}
+    testo, tono, suggerimento = churn["split_delta"]["Power"]
+    assert testo.startswith("▲ +0,") and testo.endswith(" pp") and tono == "cattivo", churn["split_delta"]
+    assert suggerimento == "rispetto a settembre 2026"
+    assert "class='mg-dr cattivo'" in branding.riquadro_kpi(churn)
+    progr = ui_kpi.modello(t["CHURN_PROGR"], ott, sett, [])
+    assert set(progr["split_delta"]) == {"Medio"}, "massimo e minimo hanno già il mese accanto"
+    assert ui_kpi.modello(t["ENERGIA"], ott, sett, [], prima_ancora=ago)["split_delta"] == {}, \
+        "righe di un flusso da inizio anno: il confronto è sul riquadro"
+    assert ui_kpi.modello(t["CHURN"], ott, {}, [])["split_delta"] == {}, "primo report: niente confronto"
+    # fasce di anzianità: variazione in punti rispetto all'Aging del mese prima
+    aging = pd.concat([dp.aging_prova(2026, 9, (1, 1, 1, 1, 0, 0), "2026-10-02"), dp.aging_prova(2026, 10)])
+    rip = credito_dati.scegli_ripartizione(aging, 2026, 10)
+    vm = ui_kpi.modello(t["INSOLUTO"], ott, sett, [])
+    ui_kpi.anzianita_insoluto(vm, rip, 2026, 10)
+    variazioni = [v[3] for v in vm["ripartizione"]["voci"]]
+    assert [d[0] for d in variazioni] == ["▼ -5,6 pp", "▼ -21,8 pp", "▲ +0,8 pp", "▲ +26,6 pp"], variazioni
+    assert {d[1] for d in variazioni} == {"neutro"} and variazioni[0][2].endswith("report di settembre 2026")
+    html = branding.riquadro_kpi(vm)
+    assert "mg-rip-leg una" in html and "▲ +26,6 pp" in html and "class='mg-dr cattivo'" in html, \
+        "anche «Ultimi 12 mesi» ha la sua variazione"
+    # pagina: tre report di fila, il confronto compare su tutti i riquadri di Livello I
+    at = _portale("moduli/kpi_gazel.py", valori=dp.valori_kpi_df(mesi=((2026, 8, 0.75), (2026, 9, 0.9),
+                                                                      (2026, 10, 1.0))), aging=aging)
+    assert not at.exception, [str(e.value)[:300] for e in at.exception]
+    testo = _testo(at)
+    l1 = [x for x in kc.TESSERE if x.livello == 1]
+    assert testo.count("class='mg-delta ") == len(l1), "un confronto per ogni riquadro"
+    assert "Nel solo mese di settembre" in testo and "class='mg-dr " in testo
+    print("OK - confronto con il mese prima: flussi sul solo mese (anche a gennaio), invariato, righe di "
+          "dettaglio, fasce di anzianità, un confronto per ogni riquadro")
+
+
+def test_andamento_nei_riquadri():
+    """La linea del riquadro è l'andamento mese per mese degli ultimi 12 mesi:
+    lo dicono il primo e l'ultimo mese scritti sotto, un punto per mese e i
+    valori al passaggio del mouse."""
+    t = {x.codice: x for x in kc.TESSERE}
+    df = dp.valori_kpi_df(mesi=((2026, 8, 0.75), (2026, 9, 0.9), (2026, 10, 1.0)))
+    sett, ott = ui_kpi._mappa(df, 2026, 9), ui_kpi._mappa(df, 2026, 10)
+    # stock (M-1): tre report = luglio, agosto, settembre
+    serie = ui_kpi._serie(df, t["PFN"], 2026, 10)
+    assert len(serie) == 3 and None not in serie, "dal primo report caricato, un valore per mese"
+    html = ui_kpi.modello(t["PFN"], ott, sett, serie)["spark"]
+    assert "<span>lug 26</span>" in html and "<span>set 26</span>" in html and "andamento mensile" in html
+    assert html.count("vector-effect='non-scaling-stroke'") == 3, "un punto per mese"
+    assert "lug 26: " in html and " · set 26: 255 k€" in html, "valori mese per mese al passaggio del mouse"
+    # flusso da inizio anno: la linea è il valore dei SINGOLI mesi (il primo report non è ricavabile)
+    v = {m: ui_kpi._mappa(df, 2026, m)["EBITDA"][0] for m in (8, 9, 10)}
+    serie = ui_kpi._serie(df, t["EBITDA"], 2026, 10)
+    assert serie[0] is None and [round(x) for x in serie[1:]] == [round(v[9] - v[8]), round(v[10] - v[9])]
+    html = ui_kpi.modello(t["EBITDA"], ott, sett, serie)["spark"]
+    assert "<span>ago 26</span>" in html and "<span>set 26</span>" in html and "valore di ogni singolo mese" in html
+    # a cavallo d'anno: dicembre = dic - nov, gennaio = il dato stesso (mai «gennaio meno l'anno prima»)
+    dfa = dp.valori_kpi_df(mesi=((2026, 12, 0.9), (2027, 1, 1.0), (2027, 2, 0.1)))
+    serie = ui_kpi._serie(dfa, t["EBITDA"], 2027, 2)
+    base = dp.valori_kpi_prova()["EBITDA"]
+    assert serie[-3] is None and [round(x) for x in serie[-2:]] == [round(base * 0.1), round(base * 0.1)], serie[-3:]
+    html = ui_kpi.modello(t["EBITDA"], ui_kpi._mappa(dfa, 2027, 2), ui_kpi._mappa(dfa, 2027, 1), serie)["spark"]
+    assert "<span>dic 26</span>" in html and "<span>gen 27</span>" in html
+    # un mese che manca in mezzo: nessun valore inventato, i mesi restano al loro posto
+    buco = ui_kpi._serie(dp.valori_kpi_df(mesi=((2026, 7, 0.5), (2026, 8, 0.75), (2026, 10, 1.0))), t["EBITDA"], 2026, 10)
+    assert buco[-2:] == [None, None] and buco[-3] is not None, buco[-4:]
+    # meno di due mesi: niente linea
+    assert ui_kpi.modello(t["PFN"], ott, {}, ui_kpi._serie(dp.valori_kpi_df(mesi=((2026, 10, 1.0),)),
+                                                         t["PFN"], 2026, 10))["spark"] == ""
+    assert ui_kpi.andamento([None, 1.0], [(2026, 9), (2026, 10)], "€") == ""
+    # filtro per commodity: la linea è quella della sola commodity
+    gas = ui_kpi._serie(df, t["PDP_ATTIVI"], 2026, 10, "Gas")
+    assert gas == [ui_kpi._mappa(df, 2026, m)["PDR_ATTIVI"][0] for m in (8, 9, 10)] and \
+        gas != ui_kpi._serie(df, t["PDP_ATTIVI"], 2026, 10)
+    assert "class='mg-and'" in ui_kpi.modello(t["PDP_ATTIVI"], ott, sett, gas, commodity="Gas")["spark"]
+    # storico lungo: ogni report aggiunge un punto, fino agli ultimi 36 mesi
+    lungo = dp.valori_kpi_df(mesi=tuple((2024 + k // 12, k % 12 + 1, 0.5 + k / 100) for k in range(40)))
+    assert len(ui_kpi._serie(lungo, t["PFN"], 2027, 4)) == 36 and len(ui_kpi._serie(lungo, t["PFN"], 2024, 5)) == 5
+    # pagina: ogni riquadro con almeno due mesi ha la sua linea etichettata
+    at = _portale("moduli/kpi_gazel.py", valori=df)
+    testo = _testo(at)
+    assert not at.exception and testo.count("class='mg-and'") == len([x for x in kc.TESSERE if x.livello == 1])
+    assert "andamento mese per " in testo and "ogni report mensile aggiunge un punto" in testo, \
+        "spiegato anche nella nota in fondo"
+    print("OK - andamento: tutto lo storico caricato (max 36 mesi) per competenza, primo e ultimo mese sotto la linea, un punto "
+          "per mese, flussi sul singolo mese anche a cavallo d'anno, buchi rispettati")
+
+
 def test_perimetro_e_ruoli_nella_shell():
     at = _portale("moduli/gruppo.py", ruolo="lettore", perimetro=["gazel"])
     assert not at.exception, [str(e.value)[:300] for e in at.exception]
@@ -335,5 +504,8 @@ if __name__ == "__main__":
     test_registro_portale()
     test_pagine_portale()
     test_obiettivi()
+    test_insoluto_per_anzianita()
+    test_confronto_con_il_mese_prima()
+    test_andamento_nei_riquadri()
     test_perimetro_e_ruoli_nella_shell()
     print("\nTutti i test del portale KPI OK.")

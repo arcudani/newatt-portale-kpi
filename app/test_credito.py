@@ -239,6 +239,78 @@ def test_salvataggio():
           "obiettivi: solo le righe cambiate")
 
 
+def test_ripartizione_scaduto():
+    """Insoluto per anzianità (riquadro «% Insoluto» del modulo KPI): 4 fasce
+    che coprono tutto l'Aging e sommano ESATTAMENTE a 100,0%."""
+    aging = [d for d in _imp().dettaglio if d["foglio"] == ci.F_AGING]
+    fasce = {cc.norm(d["colonna"]): d["valore"] for d in aging}
+    quote = cc.quote_scaduto(fasce)
+    # 3.000 · 500 · 4.000 · 8.000 su 15.500: il decimo che manca va al resto più grande
+    assert quote == [("Entro 30 gg", 0.194), ("30–60 gg", 0.032), ("60–90 gg", 0.258), ("Oltre 90 gg", 0.516)]
+    assert sum(round(q * 1000) for _, q in quote) == 1000, "somma 100,0%"
+    for importi in ((1, 1, 1, 0, 0, 0), (1, 2, 3, 4, 5, 6), (7, 0, 0, 0, 0, 0), (333.33, 333.33, 333.34, 0, 0, 0)):
+        q = cc.quote_scaduto(dict(zip([k for k, _ in cc.FASCE_AGING], importi)))
+        assert sum(round(x * 1000) for _, x in q) == 1000 and all(x >= 0 for _, x in q), (importi, q)
+    assert cc.quote_scaduto({"30GG": 10.0})[0] == ("Entro 30 gg", 1.0), "fasce assenti = zero"
+    for senza_senso in ({}, {"SCADUTOATTUALE": 100.0}, {"30GG": 0.0}, {"30GG": 50.0, "6090GG": -80.0},
+                        {"30GG": float("nan")}):
+        assert cc.quote_scaduto(senza_senso) is None, senza_senso
+    # quale Aging per un report KPI: stesso mese, altrimenti il mese prima, mai più vecchio
+    df = pd.concat([dp.aging_prova(2026, 9, (1, 1, 1, 1, 0, 0), "2026-10-02"), dp.aging_prova(2026, 10)])
+    r = cd.scegli_ripartizione(df, 2026, 10)
+    assert (r["anno"], r["mese"]) == (2026, 10) and r["quote"] == quote and f"{r['data_rif']:%d/%m/%Y}" == "03/11/2026"
+    assert cd.scegli_ripartizione(df, 2026, 11)["mese"] == 10, "manca novembre: vale ottobre"
+    # l'Aging del mese prima di quello scelto, per la variazione di ogni fascia
+    assert (r["prima"]["anno"], r["prima"]["mese"]) == (2026, 9) and r["prima"]["quote"][0] == ("Entro 30 gg", 0.25)
+    assert cd.scegli_ripartizione(df[df["mese"] == 10], 2026, 10)["prima"] is None
+    assert cd.scegli_ripartizione(df, 2026, 12) is None and cd.scegli_ripartizione(df, 2026, 8) is None
+    assert cd.scegli_ripartizione(df[df["mese"] == 9], 2027, 1) is None, "a cavallo d'anno conta il mese prima"
+    assert cd.scegli_ripartizione(dp.aging_prova(2026, 12), 2027, 1)["mese"] == 12
+    assert cd.scegli_ripartizione(df.iloc[0:0], 2026, 10) is None
+    # il database non risponde: nessuna ripartizione, nessun errore
+    orig = cd.carica_aging
+    try:
+        cd.carica_aging = lambda s: (_ for _ in ()).throw(RuntimeError("giù"))
+        assert cd.ripartizione_scaduto("gazel", 2026, 10) is None
+        cd.carica_aging = lambda s: df
+        assert cd.ripartizione_scaduto("gazel", 2026, 10)["quote"] == quote
+    finally:
+        cd.carica_aging = orig
+    html = branding.ripartizione({"titolo": "Insoluto per anzianità", "sotto": "Aging al 03/11/2026",
+                                  "voci": [(n, f"{q * 100:.1f}%", q) for n, q in quote]})
+    assert html.count("flex:") == 4 and "Oltre 90 gg<b>51.6%</b>" in html and "Aging al 03/11/2026" in html
+    assert branding.ripartizione({"titolo": "x", "voci": []}) == ""
+    print("OK - insoluto per anzianità: 4 fasce che sommano a 100,0%, Aging del mese o del mese prima, "
+          "database giù = niente ripartizione")
+
+
+def test_confronto_con_il_mese_prima():
+    """Riquadri del Credito: variazione sul report prima anche nelle righe di
+    dettaglio; valore identico = «invariato»."""
+    att = dp.valori_credito_prova()
+    prima = {k: v * 0.9 for k, v in att.items()}
+    con_righe = [t for t in cc.TESSERE if t.righe]
+    assert con_righe, "almeno un riquadro con righe di dettaglio"
+    for t in con_righe:
+        vm = ui_credito.modello(t, att, prima, [], 2026, 11)
+        attese = {e for e, c in t.righe if att.get(c) is not None}
+        assert set(vm["split_delta"]) == attese, (t.codice, vm["split_delta"])
+        for (testo, tono, suggerimento), (_, codice) in zip(vm["split_delta"].values(),
+                                                           [r for r in t.righe if r[0] in attese]):
+            assert testo.startswith("▲ ") and suggerimento == "rispetto al report di ottobre"
+            atteso = ("neutro" if cc.codice_obiettivo(codice) not in cc.CODICI_OBIETTIVO
+                      else "buono" if cc.direzione(codice) == 1 else "cattivo")
+            assert tono == atteso, (codice, tono)
+        assert "class='mg-dr " in branding.riquadro_kpi(vm)
+        assert ui_credito.modello(t, att, {}, [], 2026, 11)["split_delta"] == {}
+    toni = {x[1] for t in con_righe for x in ui_credito.modello(t, att, prima, [], 2026, 11)["split_delta"].values()}
+    assert toni == {"buono", "cattivo", "neutro"}, f"verso solo dove è definito: {toni}"
+    t = cc.TESSERE[0]
+    assert ui_credito.modello(t, att, dict(att), [], 2026, 11)["delta"] == \
+        ("= invariato vs report di ottobre", "neutro")
+    print("OK - confronto con il mese prima: righe di dettaglio del Credito con variazione e verso, invariato")
+
+
 def _df_credito(imp, societa="gazel"):
     comuni = {"societa": societa, "anno": imp.anno, "mese": imp.mese, "data_rif": pd.Timestamp(imp.data_rif),
               "caricamento_id": 1}
@@ -366,6 +438,8 @@ if __name__ == "__main__":
     test_controlli_che_non_quadrano()
     test_catalogo()
     test_obiettivi_logica()
+    test_ripartizione_scaduto()
+    test_confronto_con_il_mese_prima()
     test_salvataggio()
     test_pagine()
     test_frecce_nelle_pagine()

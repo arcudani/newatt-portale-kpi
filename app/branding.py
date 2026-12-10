@@ -279,6 +279,28 @@ MIGLIORA_CSS = """
     .mg-ob.ok { color:var(--mg-ok); } .mg-ob.warn { color:var(--mg-warn-ink); } .mg-ob.crit { color:var(--mg-crit); }
     .mg-split-r b.due { display:flex; flex-direction:column; align-items:flex-end; }
     .mg-split-r b.due small { font-size:11px; line-height:14px; font-weight:600; color:var(--mg-mut); }
+    /* variazione rispetto al mese prima, piccola, accanto al valore della riga */
+    .mg-dr { font-size:11px; line-height:14px; font-weight:700; margin-right:8px; white-space:nowrap;
+        font-variant-numeric:tabular-nums; cursor:default; }
+    .mg-dr.buono { color:var(--mg-ok); } .mg-dr.cattivo { color:var(--mg-crit); }
+    .mg-dr.neutro { color:var(--mg-mut); }
+    /* ripartizione al 100% dentro il riquadro: una barra a segmenti + legenda con le quote */
+    .mg-rip { display:flex; flex-direction:column; gap:7px; padding:8px; border-radius:6px;
+        background:#fff; border:1px solid var(--mg-line); }
+    .mg-rip-t { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap;
+        gap:0 8px; font-size:12px; line-height:16px; color:var(--mg-mut); }
+    .mg-rip-t b { font-size:13px; line-height:18px; font-weight:700; color:var(--mg-ink); }
+    .mg-rip-bar { display:flex; gap:2px; height:10px; border-radius:4px; overflow:hidden; }
+    .mg-rip-bar i { display:block; min-width:3px; background:var(--c); }
+    .mg-rip-leg { display:grid; grid-template-columns:repeat(auto-fit, minmax(118px, 1fr)); gap:2px 12px;
+        font-size:12.5px; line-height:18px; }
+    .mg-rip-leg span { display:flex; align-items:center; gap:6px; min-width:0; color:var(--mg-mut); }
+    .mg-rip-leg span i { width:10px; height:10px; border-radius:3px; flex:none; background:var(--c); }
+    .mg-rip-leg.una { grid-template-columns:1fr; }
+    .mg-rip-leg span .mg-dr { margin:0 0 0 auto; }
+    .mg-rip-leg span .mg-dr + b { margin-left:8px; min-width:44px; text-align:right; }
+    .mg-rip-leg span b { margin-left:auto; font-weight:700; color:var(--mg-ink); white-space:nowrap;
+        font-variant-numeric:tabular-nums; }
     .mg-com-ico { width:14px; height:14px; display:block; flex:none; }
     .mg-k-rif { font-size:13px; line-height:18px; color:var(--mg-ink); }
     .mg-k-rif b { font-weight:700; }
@@ -299,6 +321,11 @@ MIGLIORA_CSS = """
     .mg-k-owner { font-size:12px; line-height:16px; color:var(--mg-mut); }
     .mg-k-code { font-size:11px; line-height:16px; font-weight:700; letter-spacing:.06em; color:var(--mg-mut); }
     .mg-hk-spark { width:100%; height:34px; display:block; overflow:visible; }
+    /* andamento mensile: la linea con i mesi di inizio e fine e che cosa mostra */
+    .mg-and { display:flex; flex-direction:column; gap:4px; }
+    .mg-and-x { display:flex; justify-content:space-between; align-items:baseline; gap:8px;
+        font-size:11px; line-height:14px; font-weight:700; color:var(--mg-mut); white-space:nowrap; }
+    .mg-and-x .c { font-weight:500; overflow:hidden; text-overflow:ellipsis; }
     /* mini-indicatori delle viste Versioni e Catalogo (stessa grammatica, senza riquadro) */
     .mg-hk { position:relative; display:flex; flex-direction:column; gap:5px; }
     .mg-hk.vsep { border-left:1px solid var(--mg-line); padding-left:16px; }
@@ -757,15 +784,25 @@ def freccia_obiettivo(stato: str, freccia: str, testo: str = "") -> str:
             f"aria-label='{escape(testo, quote=True)}'>{escape(freccia)}</i>")
 
 
-def dettaglio_commodity(valori: dict, sotto: dict | None = None, segni: dict | None = None) -> str:
+def variazione_riga(testo: str, tono: str = "neutro", suggerimento: str = "") -> str:
+    """Piccola variazione rispetto al mese prima accanto al valore di una riga
+    («▲ +0,3 pp»): verde miglioramento, rosso peggioramento, grigio neutro."""
+    return (f"<small class='mg-dr {escape(tono)}' title='{escape(suggerimento, quote=True)}'>"
+            f"{escape(testo)}</small>")
+
+
+def dettaglio_commodity(valori: dict, sotto: dict | None = None, segni: dict | None = None,
+                        delta: dict | None = None) -> str:
     """Righe del dettaglio per commodity dentro il riquadro: icona + nome a
     sinistra, valore a destra (più piccolo del numero principale); `sotto` =
     seconda riga sotto al valore (es. gli Smc equivalenti del gas); `segni` =
-    {riga: (stato, freccia, testo)} freccia colorata rispetto all'obiettivo."""
-    sotto, segni = sotto or {}, segni or {}
+    {riga: (stato, freccia, testo)} freccia colorata rispetto all'obiettivo;
+    `delta` = {riga: (testo, tono, suggerimento)} variazione sul mese prima."""
+    sotto, segni, delta = sotto or {}, segni or {}, delta or {}
 
     def _v(c, v):
-        segno = freccia_obiettivo(*segni[c]) if c in segni else ""
+        segno = (variazione_riga(*delta[c]) if c in delta else "") + (
+            freccia_obiettivo(*segni[c]) if c in segni else "")
         if c not in sotto:
             return f"<b>{segno}{escape(v)}</b>"
         return f"<b class='due'><span>{segno}{escape(v)}</span><small>{escape(sotto[c])}</small></b>"
@@ -774,6 +811,38 @@ def dettaglio_commodity(valori: dict, sotto: dict | None = None, segni: dict | N
              f"<span>{escape(NOME_COMMODITY.get(c, c))}</span></span>{_v(c, v)}</div>"
              for c, v in valori.items()]
     return f"<div class='mg-split'>{''.join(righe)}</div>" if righe else ""
+
+
+# Scala di un solo colore, dal chiaro allo scuro: le fasce sono ordinate (più
+# scuro = più vecchio). L'identità non è affidata al colore: ogni fascia ha
+# nome e quota scritti in legenda.
+SCALA_FASCE = ["#B4BDE6", "#7C8BD0", "#4A5BAE", "#1E2654"]
+
+
+def ripartizione(r: dict) -> str:
+    """Parti di un totale dentro il riquadro: UNA barra al 100% a segmenti e,
+    sotto, la legenda con nome e quota di ogni parte (leggibile anche stretta,
+    dove una torta non lo sarebbe).
+    r = {"titolo", "sotto"?, "voci": [(nome, testo, quota 0-1[, (delta, tono,
+    suggerimento)])]}: con le variazioni la legenda va su una colonna."""
+    voci = [(*v, None)[:4] for v in r.get("voci") or []]
+    if not voci:
+        return ""
+    con_delta = any(v[3] for v in voci)
+    passo = (len(SCALA_FASCE) - 1) / max(len(voci) - 1, 1)
+    colori = [SCALA_FASCE[round(i * passo)] for i in range(len(voci))]
+    segmenti = "".join(
+        f"<i style='flex:{max(float(q), 0) * 100:.1f} 1 0;--c:{c}' "
+        f"title='{escape(f'{nome}: {testo}', quote=True)}'></i>"
+        for (nome, testo, q, _), c in zip(voci, colori) if q and q > 0)
+    legenda_ = "".join(f"<span><i style='--c:{c}'></i>{escape(nome)}"
+                       f"{variazione_riga(*d) if d else ''}<b>{escape(testo)}</b></span>"
+                       for (nome, testo, _, d), c in zip(voci, colori))
+    descrizione = "; ".join(f"{nome} {testo}" for nome, testo, *_ in voci)
+    sotto = f"<span>{escape(r['sotto'])}</span>" if r.get("sotto") else ""
+    return (f"<div class='mg-rip'><div class='mg-rip-t'><b>{escape(r.get('titolo') or '')}</b>{sotto}</div>"
+            f"<div class='mg-rip-bar' role='img' aria-label='{escape(descrizione, quote=True)}'>{segmenti}</div>"
+            f"<div class='mg-rip-leg{' una' if con_delta else ''}'>{legenda_}</div></div>")
 
 
 def riquadro_kpi(vm: dict) -> str:
@@ -806,10 +875,15 @@ def riquadro_kpi(vm: dict) -> str:
         corpo.append("<div class='mg-k-pend'>In attesa dati</div>")
     if vm.get("spark"):
         corpo.append(vm["spark"])
-    corpo.append(dettaglio_commodity(vm.get("split") or {}, vm.get("split_sotto"), vm.get("split_segno")))
+    corpo.append(dettaglio_commodity(vm.get("split") or {}, vm.get("split_sotto"), vm.get("split_segno"),
+                                     vm.get("split_delta")))
+    if vm.get("ripartizione"):       # parti di un totale (es. insoluto per anzianità)
+        corpo.append(ripartizione(vm["ripartizione"]))
     if vm.get("delta"):
-        corpo.append(f"<div class='mg-k-note'><span class='mg-delta {vm['delta'][1]}'>"
-                     f"{escape(vm['delta'][0])}</span></div>")
+        # delta_pre = riga neutra sopra la variazione (es. il valore del solo mese)
+        pre = f"{escape(vm['delta_pre'])}<br>" if vm.get("delta_pre") else ""
+        corpo.append(f"<div class='mg-k-note'>{pre}"
+                     f"<span class='mg-delta {vm['delta'][1]}'>{escape(vm['delta'][0])}</span></div>")
     if vm.get("obiettivo"):          # (stato, freccia, testo): freccia colorata + obiettivo
         ob = vm["obiettivo"]
         corpo.append(f"<span class='mg-k-note'>{freccia_obiettivo(ob[0], ob[1], ob[2])}{escape(ob[2])}</span>")
@@ -851,9 +925,24 @@ def legenda(items: list[tuple[str, str, str]]) -> str:
             f"flex-wrap:wrap;gap:2px 0'>{''.join(pezzi)}</div>")
 
 
-def sparkline(serie_a: list, serie_b: list | None = None, altezza: int = 34) -> str:
+def andamento(serie: list, da: str, a: str, descrizione: str = "andamento mensile",
+              suggerimento: str = "") -> str:
+    """Andamento nel tempo dentro il riquadro: la linea con un punto per ogni
+    mese e, sotto, il primo mese a sinistra, l'ultimo a destra e in mezzo che
+    cosa si sta guardando. `suggerimento` = i valori mese per mese (al
+    passaggio del mouse). Stringa vuota con meno di due mesi."""
+    svg = sparkline(serie, punti=True, titolo=suggerimento)
+    if not svg:
+        return ""
+    return (f"<div class='mg-and'>{svg}<div class='mg-and-x'><span>{escape(da)}</span>"
+            f"<span class='c'>{escape(descrizione)}</span><span>{escape(a)}</span></div></div>")
+
+
+def sparkline(serie_a: list, serie_b: list | None = None, altezza: int = 34, punti: bool = False,
+              titolo: str = "") -> str:
     """Sparkline: area azzurra + linea blu + punto finale; la versione di
-    confronto è teal tratteggiata."""
+    confronto è teal tratteggiata. punti = un punto su ogni valore (tondo
+    anche se il grafico si allarga); titolo = testo al passaggio del mouse."""
     serie_a = list(serie_a or [])
     while serie_a and serie_a[0] is None:        # niente spazio vuoto prima del primo dato
         serie_a.pop(0)
@@ -878,11 +967,20 @@ def sparkline(serie_a: list, serie_b: list | None = None, altezza: int = 34) -> 
         pb = punti(serie_b)
         b = (f"<path d='M{'L'.join(f'{x:.1f} {y:.1f}' for x, y in pb)}' fill='none' "
              f"stroke='{C_CONFRONTO}' stroke-width='2' stroke-dasharray='5 3'/>")
-    return (f"<svg class='mg-hk-spark' viewBox='0 0 {w:.0f} {altezza}' preserveAspectRatio='none'>"
+    if punti:       # tratti di lunghezza zero a testa tonda: restano tondi con preserveAspectRatio='none'
+        marcatori = "".join(
+            f"<path d='M{x:.1f} {y:.1f}h0' fill='none' stroke='{C_BP}' stroke-linecap='round' "
+            f"stroke-width='{7 if i == len(pa) - 1 else 5}' vector-effect='non-scaling-stroke'/>"
+            for i, (x, y) in enumerate(pa))
+    else:
+        marcatori = f"<circle cx='{fine[0]:.1f}' cy='{fine[1]:.1f}' r='2.6' fill='{C_BP}'/>"
+    aria = f" role='img' aria-label='{escape(titolo, quote=True)}'" if titolo else ""
+    return (f"<svg class='mg-hk-spark' viewBox='0 0 {w:.0f} {altezza}' preserveAspectRatio='none'{aria}>"
+            + (f"<title>{escape(titolo)}</title>" if titolo else "") +
             f"<path d='{area}' fill='rgba(151,199,236,.35)'/>"
             f"<path d='{linea}' fill='none' stroke='{C_BP}' stroke-width='2.2' "
             f"stroke-linejoin='round' stroke-linecap='round'/>"
-            f"<circle cx='{fine[0]:.1f}' cy='{fine[1]:.1f}' r='2.6' fill='{C_BP}'/>{b}</svg>")
+            f"{marcatori}{b}</svg>")
 
 
 # Colori del TESTO per tono (4,5:1 su bianco): il giallo e l'azzurro dei

@@ -150,7 +150,8 @@ def modello(t: cc.Tessera, valori: dict, precedente: dict, serie: list, anno: in
     vm = {"nome": t.nome, "definizione": v.etichette[0][0] if v.etichette else "", "owner": "",
           "note": [t.nota] if t.nota else [], "codice": f"Credito · {v.rif}", "split": {},
           "rif": cc.testo_rif(v.rif, anno, mese, data_rif, periodo), "valore": None, "unita": "",
-          "split_segno": {}}
+          "split_segno": {}, "split_delta": {}}
+    mese_prima = cc.MESI_IT[cc.sposta(anno, mese, -1)[1] - 1]
     for etichetta, codice in t.righe:
         x = valori.get(codice)
         if x is not None:
@@ -158,6 +159,13 @@ def modello(t: cc.Tessera, valori: dict, precedente: dict, serie: list, anno: in
             segno = _segno(x, obiettivi, codice, anno)
             if segno:
                 vm["split_segno"][etichetta] = segno
+            p = precedente.get(codice)
+            if p is not None:        # variazione rispetto al report del mese prima
+                # verde/rosso solo dove il verso è definito (i KPI con obiettivo);
+                # importi e conteggi di contorno restano neutri
+                verso = cc.direzione(codice) if cc.codice_obiettivo(codice) in cc.CODICI_OBIETTIVO else 0
+                testo, tono = ui_kpi.delta_breve(x - p, p, cc.voce(codice).unita, verso)
+                vm["split_delta"][etichetta] = (testo, tono, f"rispetto al report di {mese_prima}")
     if t.anni:
         for a in sorted({k[8:12] for k in valori if k.startswith("SCADUTO_2")}, reverse=True):
             p, e = valori.get(f"SCADUTO_{a}_PCT"), valori.get(f"SCADUTO_{a}_EUR")
@@ -187,8 +195,11 @@ def modello(t: cc.Tessera, valori: dict, precedente: dict, serie: list, anno: in
             vm["delta"] = (f"{'▲' if diff > 0 else '▼'} "
                            f"{fmt.formatta_delta(diff, diff / abs(prima) if prima else None, v.unita)}"
                            f" vs report di {cc.MESI_IT[pm - 1]}", tono)
-    if len([x for x in serie if x is not None]) >= 2:
-        vm["spark"] = branding.sparkline(serie)
+        else:
+            vm["delta"] = (f"= invariato vs report di {mese_prima}", "neutro")
+    # la serie = ultimi 12 report fino a questo, uno per mese di calendario
+    mesi = [cc.sposta(anno, mese, i - len(serie) + 1) for i in range(len(serie))]
+    vm["spark"] = ui_kpi.andamento(serie, mesi, v.unita, "andamento dei report mensili")
     return vm
 
 
@@ -210,12 +221,16 @@ def pagina_panoramica(societa: str) -> None:
     dettaglio = cd.righe_dettaglio(det, anno, mese)
     verifiche = ci.verifiche(valori, dettaglio, testi)
     periodo = testi.get("PERIODO_DIFFIDE", "")
-    mesi_fino = [x for x in cd.mesi(df) if x <= (anno, mese)][-12:]
+    # andamento: dal primo report caricato a questo (al massimo gli ultimi 36), uno per mese
+    caricati = [x for x in cd.mesi(df) if x <= (anno, mese)]
+    quanti = min(ui_kpi.MESI_ANDAMENTO, (anno - caricati[0][0]) * 12 + mese - caricati[0][1] + 1)
+    mesi_fino = [cc.sposta(anno, mese, -i) for i in range(quanti - 1, -1, -1)]
+    mappe = {x: cd.mappa(df, *x)[0] for x in caricati}
     obiettivi = cd.obiettivi_anno(societa, anno)
     for i, famiglia in enumerate(cc.FAMIGLIE):
         voci = []
         for t in [t for t in cc.TESSERE if t.famiglia == famiglia]:
-            serie = [cd.mappa(df, a, m)[0].get(t.codice) for a, m in mesi_fino]
+            serie = [mappe.get(x, {}).get(t.codice) for x in mesi_fino]
             voci.append((f"cr_{societa}_{t.codice}",
                          modello(t, valori, precedente, serie, anno, mese, data_rif, periodo, verifiche,
                                  obiettivi), None))
@@ -223,7 +238,10 @@ def pagina_panoramica(societa: str) -> None:
     _aging(det, anno, mese, f"pan_{societa}")
     st.caption("KPI del foglio DASHBOARD dell'Excel «KPI CREDITO». Il report di un mese è l'ultimo mese "
                "chiuso (M-1 nel file). ✓ = valore del DASHBOARD verificato con il foglio da cui viene; "
-               "⚠ = da controllare nel file. Il confronto è con il report del mese prima. "
+               "⚠ = da controllare nel file. Il confronto è con il report del mese prima, anche "
+               "nelle righe di dettaglio (piccola variazione accanto al valore). La linea in ogni riquadro è "
+               "l'andamento di tutto lo storico caricato: ogni report mensile aggiunge un punto, il "
+               "primo e l'ultimo mese sono scritti sotto. "
                + LEGENDA_OBIETTIVI)
 
 

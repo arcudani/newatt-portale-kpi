@@ -88,6 +88,17 @@ def caricamenti_prova(societa: str = "gazel") -> pd.DataFrame:
 
 # ------------------------------------------------------------ KPI CREDITO -----
 
+def aging_prova(anno: int = 2026, mese: int = 10, fasce: tuple = (3_000, 500, 4_000, 3_000, 2_000, 3_000),
+                data_rif="2026-11-03") -> pd.DataFrame:
+    """Come credito_dati.carica_aging: i totali FITTIZI dell'Aging di un mese
+    (stessi importi del workbook_credito: totale 15.500)."""
+    nomi = ["30 gg", "30-60 gg", "60-90 gg", "90-120 gg", "120-365 gg", "oltre 365 gg"]
+    righe = [*zip(nomi, fasce), ("Scaduto Attuale", sum(fasce)), ("Scaduto da più di 60 gg", sum(fasce[2:])),
+             ("Clienti con scaduto", 2.0), ("Clienti con piano di rientro", 1.0)]
+    return pd.DataFrame([{"anno": anno, "mese": mese, "data_rif": pd.Timestamp(data_rif), "colonna": c,
+                          "valore": float(v)} for c, v in righe])
+
+
 def valori_credito_prova() -> dict:
     """Valori FITTIZI per ogni voce del DASHBOARD «KPI CREDITO» (nessun dato
     reale): percentuali 10–40%, importi tondi, quadrature rispettate."""

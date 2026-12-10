@@ -62,6 +62,19 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
   lo stesso caricamento dei KPI in `kpi_commerciali` (formato lungo, migrazione `kpi005`; per le analisi la
   vista `kpi_commerciali_correnti`). La riga TOTALE è un blocco a parte. Gli altri fogli, compresi quelli con i
   dati dei clienti (SWITCH OUT CON CAUS, CRM FORNITURE…), **non si leggono**. Un Excel per foglio + storico di tutti i mesi.
+- **Insoluto per anzianità**: il riquadro «% Insoluto» (KPI, Livello I) mostra una barra al 100% con 4 fasce
+  (entro 30, 30–60, 60–90, oltre 90 gg; `credito_catalogo.FASCE_INSOLUTO`, quote arrotondate in modo che la somma
+  sia esattamente 100,0%). I dati sono i **soli totali dell'Aging del modulo Credito** (`credito_dati.carica_aging`
+  → `ripartizione_scaduto`): vale il report Credito dello stesso mese del report KPI o, se manca, del mese prima;
+  altrimenti resta una nota. È l'unico punto in cui il modulo KPI legge tabelle `credito_*` (solo percentuali).
+- **Confronto con il mese prima** (KPI e Credito): ogni riquadro ha la riga «▲/▼ … vs <mese>» («= invariato» se
+  uguale). Per i flussi da inizio anno il confronto è tra i valori dei SOLI mesi (`ui_kpi._solo_mese`, per mese di
+  competenza: servono tre report di fila, altrimenti resta la nota «Nel solo mese di …»). Le righe di dettaglio hanno
+  la piccola variazione accanto al valore (`ui_kpi.delta_breve`, `vm["split_delta"]`; non per le righe di un flusso
+  né per massimo/minimo); nel Credito è verde/rossa solo per i codici con un verso definito (`CODICI_OBIETTIVO`).
+- **Linea dell'andamento**: `ui_kpi._serie` + `ui_kpi.andamento` → `branding.andamento`: tutto lo storico caricato
+  (max `MESI_ANDAMENTO` = 36 mesi), un punto per mese di calendario, primo e ultimo mese scritti sotto, valori al
+  passaggio del mouse; per i flussi è il valore di ogni singolo mese. Ogni report caricato aggiunge un punto.
 - **Gas in Smc**: nel riquadro «Energia venduta» sotto i MWh del gas c'è l'equivalente in Smc, con il PCS
   convenzionale ARERA 0,03852 GJ/Smc (`kpi_catalogo.SMC_PER_MWH` ≈ 93,46 Smc/MWh); il dato salvato resta in MWh.
 - Test del portale: `test_kpi.py`, `test_commerciali.py`, `test_moduli.py` (accessi), `test_utenti.py`, `test_formato.py`,
