@@ -322,10 +322,17 @@ MIGLIORA_CSS = """
     .mg-k-code { font-size:11px; line-height:16px; font-weight:700; letter-spacing:.06em; color:var(--mg-mut); }
     .mg-hk-spark { width:100%; height:34px; display:block; overflow:visible; }
     /* andamento mensile: la linea con i mesi di inizio e fine e che cosa mostra */
-    .mg-and { display:flex; flex-direction:column; gap:4px; }
-    .mg-and-x { display:flex; justify-content:space-between; align-items:baseline; gap:8px;
-        font-size:11px; line-height:14px; font-weight:700; color:var(--mg-mut); white-space:nowrap; }
-    .mg-and-x .c { font-weight:500; overflow:hidden; text-overflow:ellipsis; }
+    .mg-and { display:flex; flex-direction:column; gap:3px; container-type:inline-size; }
+    /* sopra la linea il valore di ogni mese, sotto il mese: allineati al loro punto */
+    .mg-and-v, .mg-and-m { position:relative; height:14px; font-size:10.5px; line-height:14px;
+        white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .mg-and-v span, .mg-and-m span { position:absolute; top:0; }
+    .mg-and-v span.c, .mg-and-m span.c { transform:translateX(-50%); }
+    .mg-and-v { font-weight:700; color:var(--mg-ink); }
+    .mg-and-m { font-weight:600; color:var(--mg-mut); }
+    .mg-and-x { text-align:center; font-size:11px; line-height:14px; font-weight:500; color:var(--mg-mut);
+        white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    @container (max-width: 240px) { .mg-and .alt { display:none; } }   /* riquadro stretto: un mese sì e uno no */
     /* mini-indicatori delle viste Versioni e Catalogo (stessa grammatica, senza riquadro) */
     .mg-hk { position:relative; display:flex; flex-direction:column; gap:5px; }
     .mg-hk.vsep { border-left:1px solid var(--mg-line); padding-left:16px; }
@@ -925,17 +932,31 @@ def legenda(items: list[tuple[str, str, str]]) -> str:
             f"flex-wrap:wrap;gap:2px 0'>{''.join(pezzi)}</div>")
 
 
-def andamento(serie: list, da: str, a: str, descrizione: str = "andamento mensile",
+def andamento(serie: list, etichette: list, descrizione: str = "andamento mensile",
               suggerimento: str = "") -> str:
     """Andamento nel tempo dentro il riquadro: la linea con un punto per ogni
-    mese e, sotto, il primo mese a sinistra, l'ultimo a destra e in mezzo che
-    cosa si sta guardando. `suggerimento` = i valori mese per mese (al
-    passaggio del mouse). Stringa vuota con meno di due mesi."""
+    mese; SOPRA ogni punto il suo valore, SOTTO il mese, in fondo che cosa si
+    sta guardando. serie = valori dal primo mese pieno (None dove manca);
+    etichette = [(indice nella serie, valore, mese, secondaria)]: le
+    secondarie si nascondono nei riquadri stretti. `suggerimento` = tutti i
+    valori mese per mese (al passaggio del mouse). Vuota con meno di due mesi."""
     svg = sparkline(serie, punti=True, titolo=suggerimento)
     if not svg:
         return ""
-    return (f"<div class='mg-and'>{svg}<div class='mg-and-x'><span>{escape(da)}</span>"
-            f"<span class='c'>{escape(descrizione)}</span><span>{escape(a)}</span></div></div>")
+    n = len(serie)
+
+    def _riga(classe: str, campo: int) -> str:
+        celle = []
+        for e in etichette:
+            i = e[0]
+            lato, stile = (("s", "left:0") if i == 0 else ("d", "right:0") if i == n - 1
+                           else ("c", f"left:{i / (n - 1) * 100:.1f}%"))
+            celle.append(f"<span class='{lato}{' alt' if e[3] else ''}' style='{stile}'>"
+                         f"{escape(str(e[campo]))}</span>")
+        return f"<div class='{classe}'>{''.join(celle)}</div>"
+
+    return (f"<div class='mg-and'>{_riga('mg-and-v', 1)}{svg}{_riga('mg-and-m', 2)}"
+            f"<div class='mg-and-x'>{escape(descrizione)}</div></div>")
 
 
 def sparkline(serie_a: list, serie_b: list | None = None, altezza: int = 34, punti: bool = False,

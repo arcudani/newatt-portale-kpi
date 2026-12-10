@@ -443,7 +443,11 @@ def test_andamento_nei_riquadri():
     serie = ui_kpi._serie(df, t["PFN"], 2026, 10)
     assert len(serie) == 3 and None not in serie, "dal primo report caricato, un valore per mese"
     html = ui_kpi.modello(t["PFN"], ott, sett, serie)["spark"]
-    assert "<span>lug 26</span>" in html and "<span>set 26</span>" in html and "andamento mensile" in html
+    assert ">lug 26</span>" in html and ">ago</span>" in html and ">set 26</span>" in html and \
+        "andamento mensile" in html, "sotto ogni punto il suo mese"
+    numeri = [ui_kpi._valore_breve(x, "€") for x in serie]
+    assert numeri[-1] == "255 k€" and all(f">{x}</span>" in html for x in numeri), "sopra ogni punto il valore"
+    assert html.index("mg-and-v") < html.index("<svg") < html.index("mg-and-m"), "valori sopra, mesi sotto"
     assert html.count("vector-effect='non-scaling-stroke'") == 3, "un punto per mese"
     assert "lug 26: " in html and " · set 26: 255 k€" in html, "valori mese per mese al passaggio del mouse"
     # flusso da inizio anno: la linea è il valore dei SINGOLI mesi (il primo report non è ricavabile)
@@ -451,14 +455,15 @@ def test_andamento_nei_riquadri():
     serie = ui_kpi._serie(df, t["EBITDA"], 2026, 10)
     assert serie[0] is None and [round(x) for x in serie[1:]] == [round(v[9] - v[8]), round(v[10] - v[9])]
     html = ui_kpi.modello(t["EBITDA"], ott, sett, serie)["spark"]
-    assert "<span>ago 26</span>" in html and "<span>set 26</span>" in html and "valore di ogni singolo mese" in html
+    assert ">ago 26</span>" in html and ">set 26</span>" in html and "valore di ogni singolo mese" in html
+    assert f">{ui_kpi._valore_breve(v[10] - v[9], '€')}</span>" in html, "il numero è quello del solo mese"
     # a cavallo d'anno: dicembre = dic - nov, gennaio = il dato stesso (mai «gennaio meno l'anno prima»)
     dfa = dp.valori_kpi_df(mesi=((2026, 12, 0.9), (2027, 1, 1.0), (2027, 2, 0.1)))
     serie = ui_kpi._serie(dfa, t["EBITDA"], 2027, 2)
     base = dp.valori_kpi_prova()["EBITDA"]
     assert serie[-3] is None and [round(x) for x in serie[-2:]] == [round(base * 0.1), round(base * 0.1)], serie[-3:]
     html = ui_kpi.modello(t["EBITDA"], ui_kpi._mappa(dfa, 2027, 2), ui_kpi._mappa(dfa, 2027, 1), serie)["spark"]
-    assert "<span>dic 26</span>" in html and "<span>gen 27</span>" in html
+    assert ">dic 26</span>" in html and ">gen 27</span>" in html
     # un mese che manca in mezzo: nessun valore inventato, i mesi restano al loro posto
     buco = ui_kpi._serie(dp.valori_kpi_df(mesi=((2026, 7, 0.5), (2026, 8, 0.75), (2026, 10, 1.0))), t["EBITDA"], 2026, 10)
     assert buco[-2:] == [None, None] and buco[-3] is not None, buco[-4:]
@@ -474,14 +479,24 @@ def test_andamento_nei_riquadri():
     # storico lungo: ogni report aggiunge un punto, fino agli ultimi 36 mesi
     lungo = dp.valori_kpi_df(mesi=tuple((2024 + k // 12, k % 12 + 1, 0.5 + k / 100) for k in range(40)))
     assert len(ui_kpi._serie(lungo, t["PFN"], 2027, 4)) == 36 and len(ui_kpi._serie(lungo, t["PFN"], 2024, 5)) == 5
+    # tanti mesi: al massimo 6 numeri, uno ogni due o più contando dall'ultimo; gennaio porta l'anno
+    mesi12 = [(2026 + (k + 2) // 12, (k + 2) % 12 + 1) for k in range(12)]         # mar 26 … feb 27
+    html = ui_kpi.andamento([float(k) for k in range(100, 112)], mesi12, "N.")
+    assert html.count("vector-effect='non-scaling-stroke'") == 12 and html.count("</span>") == 2 * 6
+    assert ">111</span>" in html and ">109</span>" in html and ">110</span>" not in html
+    assert ">feb 27</span>" in html and ">dic</span>" in html and ">apr 26</span>" in html
+    assert html.count(" alt'") == 2 * 3, "nei riquadri stretti resta un'etichetta sì e una no"
+    assert "mar 26: 100 · " in html, "tutti i valori restano al passaggio del mouse"
+    assert ui_kpi._valore_breve(14_580.04, "MWh") == "14.580" and ui_kpi._valore_breve(16.63, "mesi") == "16,6"
+    assert ui_kpi._valore_breve(0.054, "%") == "5,4%" and ui_kpi._valore_breve(1_230_000.0, "€") == "1,23 M€"
     # pagina: ogni riquadro con almeno due mesi ha la sua linea etichettata
     at = _portale("moduli/kpi_gazel.py", valori=df)
     testo = _testo(at)
     assert not at.exception and testo.count("class='mg-and'") == len([x for x in kc.TESSERE if x.livello == 1])
     assert "andamento mese per " in testo and "ogni report mensile aggiunge un punto" in testo, \
         "spiegato anche nella nota in fondo"
-    print("OK - andamento: tutto lo storico caricato (max 36 mesi) per competenza, primo e ultimo mese sotto la linea, un punto "
-          "per mese, flussi sul singolo mese anche a cavallo d'anno, buchi rispettati")
+    print("OK - andamento: tutto lo storico caricato (max 36 mesi) per competenza, sopra ogni punto il valore e sotto "
+          "il mese, flussi sul singolo mese anche a cavallo d'anno, buchi rispettati")
 
 
 def test_perimetro_e_ruoli_nella_shell():

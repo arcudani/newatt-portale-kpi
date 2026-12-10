@@ -283,17 +283,41 @@ def anzianita_insoluto(vm: dict, rip: Optional[dict], anno: int, mese: int) -> N
 MESI_ANDAMENTO = 36      # la linea parte dal primo report caricato; oltre, solo gli ultimi 36 mesi
 
 
+MAX_ETICHETTE = 6        # numeri scritti sulla linea: oltre, uno ogni due o più mesi
+
+
+def _valore_breve(v: float, unita: str) -> str:
+    """Valore compatto da scrivere sopra un punto della linea (l'unità è
+    quella della cifra grande): «255 k€», «5,4%», «12.240», «16,6»."""
+    if unita == "€":
+        return fmt.eur_compatto(v)
+    if unita == "%":
+        return fmt.pct(v, 1)
+    return fmt.numero(v, 0 if unita == "N." or abs(v) >= 1000 else 1)
+
+
 def andamento(serie: list, mesi: list, unita: str, descrizione: str = "andamento mensile") -> str:
     """Linea dell'andamento di un riquadro: serie = un valore per mese (None
-    se manca), mesi = [(anno, mese)] allineati alla serie. Sotto la linea il
-    primo e l'ultimo mese e che cosa si guarda; al passaggio del mouse i
-    valori mese per mese. Vuota con meno di due mesi."""
+    se manca), mesi = [(anno, mese)] allineati alla serie. Sopra ogni punto
+    il valore del mese e sotto il mese; con più di MAX_ETICHETTE mesi i numeri
+    si scrivono uno ogni due o più (contando dall'ultimo), gli altri restano
+    al passaggio del mouse. Vuota con meno di due mesi."""
     pieni = [i for i, v in enumerate(serie) if v is not None and not pd.isna(v)]
     if len(pieni) < 2:
         return ""
+    primo = pieni[0]
+    serie, mesi, pieni = serie[primo:], mesi[primo:], [i - primo for i in pieni]
     testi = " · ".join(f"{fmt.mese_label(*mesi[i])}: {_testo_valore(serie[i], unita)}" for i in pieni)
-    return branding.andamento(serie, fmt.mese_label(*mesi[pieni[0]]), fmt.mese_label(*mesi[-1]),
-                              descrizione, testi)
+    passo = -(-len(pieni) // MAX_ETICHETTE)
+    scelti = pieni[::-1][::passo][::-1]
+    etichette = []
+    for j, i in enumerate(scelti):
+        anno, mese = mesi[i]
+        con_anno = j in (0, len(scelti) - 1) or mese == 1
+        secondaria = len(scelti) > 3 and (len(scelti) - 1 - j) % 2 == 1
+        etichette.append((i, _valore_breve(serie[i], unita),
+                          fmt.mese_label(anno, mese) if con_anno else fmt.MESI[mese - 1], secondaria))
+    return branding.andamento(serie, etichette, descrizione, testi)
 
 
 def _serie(df: pd.DataFrame, t: kc.Tessera, anno: int, fino_a: int,
@@ -475,8 +499,9 @@ def pagina_societa(societa: str, livello: int = 1) -> None:
                "dell'intero anno); «M-1» = mese precedente al report "
                "(dati contabili). Per i flussi la nota dà il valore del solo mese, ricavato per "
                "differenza con il report precedente. La linea in ogni riquadro è l'andamento mese per "
-               "mese di tutto lo storico caricato: ogni report mensile aggiunge un punto (il primo e "
-               "l'ultimo mese sono scritti sotto, al massimo gli ultimi 36; per i flussi è il valore di ogni singolo mese, non il cumulato): "
+               "mese di tutto lo storico caricato: ogni report mensile aggiunge un punto, con il valore "
+               "scritto sopra e il mese sotto (al massimo gli ultimi 36 mesi; oltre i 6 mesi i numeri "
+               "sono scritti uno ogni due o più; per i flussi è il valore di ogni singolo mese, non il cumulato): "
                "passando il mouse sulla linea si leggono i valori. Ogni KPI è confrontato con il mese prima: "
                "i flussi sul valore del solo mese, le righe di dettaglio con la piccola variazione "
                "accanto al valore (▲/▼, verde = miglioramento, rosso = peggioramento). Il semaforo si accende sui KPI che hanno un "

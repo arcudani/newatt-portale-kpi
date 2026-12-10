@@ -73,8 +73,10 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
   la piccola variazione accanto al valore (`ui_kpi.delta_breve`, `vm["split_delta"]`; non per le righe di un flusso
   né per massimo/minimo); nel Credito è verde/rossa solo per i codici con un verso definito (`CODICI_OBIETTIVO`).
 - **Linea dell'andamento**: `ui_kpi._serie` + `ui_kpi.andamento` → `branding.andamento`: tutto lo storico caricato
-  (max `MESI_ANDAMENTO` = 36 mesi), un punto per mese di calendario, primo e ultimo mese scritti sotto, valori al
-  passaggio del mouse; per i flussi è il valore di ogni singolo mese. Ogni report caricato aggiunge un punto.
+  (max `MESI_ANDAMENTO` = 36 mesi), un punto per mese di calendario con il valore scritto sopra e il mese sotto (oltre
+  `MAX_ETICHETTE` = 6 mesi i numeri sono uno ogni due o più, e nei riquadri stretti uno sì e uno no: classe `alt` +
+  container query); tutti i valori al passaggio del mouse; per i flussi è il valore di ogni singolo mese. Ogni
+  report caricato aggiunge un punto.
 - **Gas in Smc**: nel riquadro «Energia venduta» sotto i MWh del gas c'è l'equivalente in Smc, con il PCS
   convenzionale ARERA 0,03852 GJ/Smc (`kpi_catalogo.SMC_PER_MWH` ≈ 93,46 Smc/MWh); il dato salvato resta in MWh.
 - Test del portale: `test_kpi.py`, `test_commerciali.py`, `test_moduli.py` (accessi), `test_utenti.py`, `test_formato.py`,

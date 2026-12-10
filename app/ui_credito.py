@@ -240,8 +240,8 @@ def pagina_panoramica(societa: str) -> None:
                "chiuso (M-1 nel file). ✓ = valore del DASHBOARD verificato con il foglio da cui viene; "
                "⚠ = da controllare nel file. Il confronto è con il report del mese prima, anche "
                "nelle righe di dettaglio (piccola variazione accanto al valore). La linea in ogni riquadro è "
-               "l'andamento di tutto lo storico caricato: ogni report mensile aggiunge un punto, il "
-               "primo e l'ultimo mese sono scritti sotto. "
+               "l'andamento di tutto lo storico caricato: ogni report mensile aggiunge un punto, con "
+               "il valore scritto sopra e il mese sotto. "
                + LEGENDA_OBIETTIVI)
 
 
