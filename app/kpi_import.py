@@ -65,8 +65,17 @@ def normalizza(testo) -> str:
     return re.sub(r"[^A-Z0-9%/]", "", s.upper())
 
 
+MAX_FILE_MB = 100         # oltre, il file non si apre (i file mensili pesano da 1 a qualche decina di MB)
+MAX_TESTI_MB = 150        # tabella dei testi dell'Excel (non compressa): è l'unica parte che va tutta in memoria
+
+
 def _apri(contenuto: bytes, nome_file: str = ""):
-    """Workbook in sola lettura dei valori, con errori comprensibili."""
+    """Workbook in sola lettura dei valori, con errori comprensibili.
+
+    Si apre in STREAMING (read_only): dei fogli non richiesti non viene letta
+    nemmeno una cella, e di quelli richiesti le righe scorrono una alla volta.
+    Aprirlo per intero costava ~60 MB di memoria per ogni MB di file e, con un
+    file grande, il processo del portale veniva chiuso dal servizio."""
     import openpyxl
 
     nome = (nome_file or "").lower()
@@ -89,8 +98,22 @@ def _apri(contenuto: bytes, nome_file: str = ""):
         raise ImportKPIError(
             "Non riesco ad aprire il file: non è un Excel .xlsx valido oppure è danneggiato. "
             "Prova ad aprirlo in Excel e a salvarlo di nuovo come .xlsx.")
+    troppo = ("Il file è troppo grande per essere letto dal portale ({}). I file mensili pesano 1-2 MB: "
+              "controlla di aver scelto quello giusto, oppure togli i fogli che non servono e riprova.")
+    if len(contenuto) > MAX_FILE_MB * 1024 * 1024:
+        raise ImportKPIError(troppo.format(f"{len(contenuto) / 1024 / 1024:.0f} MB, massimo {MAX_FILE_MB}"))
     try:
-        return openpyxl.load_workbook(io.BytesIO(contenuto), data_only=True, read_only=False)
+        testi = sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(contenuto)).infolist()
+                    if i.filename.lower().endswith("sharedstrings.xml"))
+    except Exception:  # noqa: BLE001 — zip anomalo: ci pensa openpyxl qui sotto
+        testi = 0
+    if testi > MAX_TESTI_MB * 1024 * 1024:
+        raise ImportKPIError(troppo.format(f"contiene {testi / 1024 / 1024:.0f} MB di testi"))
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(contenuto), data_only=True, read_only=True)
+        for ws in wb.worksheets:
+            ws.reset_dimensions()      # l'area dichiarata dal file può essere sbagliata: si leggono le righe vere
+        return wb
     except Exception as e:  # noqa: BLE001 — openpyxl solleva tipi diversi
         raise ImportKPIError(
             f"Non riesco ad aprire il file Excel ({type(e).__name__}). Prova a salvarlo di "
@@ -119,6 +142,13 @@ def leggi_dashboard(contenuto: bytes, nome_file: str = "") -> KPIImportato:
     """Legge il foglio DASHBOARD. Solleva ImportKPIError se il file non è
     leggibile o non sembra la Dashboard KPI; il resto sono avvisi."""
     wb = _apri(contenuto, nome_file)
+    try:
+        return _leggi_dashboard(wb, contenuto)
+    finally:
+        wb.close()
+
+
+def _leggi_dashboard(wb, contenuto: bytes) -> KPIImportato:
     fogli = {normalizza(n): n for n in wb.sheetnames}
     if normalizza(FOGLIO) not in fogli:
         elenco = ", ".join(wb.sheetnames[:8]) + (" …" if len(wb.sheetnames) > 8 else "")

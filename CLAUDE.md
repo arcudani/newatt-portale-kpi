@@ -44,6 +44,10 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
     «originariamente scaduto» dei recovery rate; una riga per anno `SCADUTO_<anno>_*`), 15 riquadri in 3 famiglie
     (Business, Qualità base clienti, Processo di incasso), KPI del confronto, KPI con obiettivo.
     **Mese del report = ultimo mese chiuso** (M-1 del file: il file del 02/12 è il report di novembre).
+  - **Gli Excel si aprono in streaming** (`kpi_import._apri`: `read_only=True` + `reset_dimensions()`), sia KPI sia
+    Credito: dei fogli non richiesti non si legge una cella. Aperto per intero un file costa ~60 MB di RAM per MB e
+    l'11/12/2026 un file da 40 MB ha fatto cadere l'app su SCC («Oh no», nessun log). Limiti: `MAX_FILE_MB` = 100
+    (uguale a `maxUploadSize` nei due `config.toml`), griglie a 5.000 righe, Aging a 200.000: oltre, un avviso.
   - `credito_import.py` — legge SOLO DASHBOARD, DIFFIDE E SOSPENSIONI, PERFORMANCE AGENZIE e i **totali** dell'Aging
     (somme per fascia e conteggi: nessuna riga di cliente esce dal parser); INSOLUTO SU PORTAFOGLIO non si apre.
     `verifiche()` confronta i KPI del DASHBOARD con i fogli di dettaglio (✓ quadra / ⚠ da controllare).

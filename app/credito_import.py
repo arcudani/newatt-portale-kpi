@@ -8,7 +8,8 @@ Si leggono SOLO:
   * PERFORMANCE AGENZIE      — insoluto e fatturato per agenzia e agente;
   * Aging <data>             — SOLO i totali per fascia e il numero di clienti:
                                codici e nomi dei clienti non escono mai da qui.
-INSOLUTO SU PORTAFOGLIO e ogni altro foglio non si aprono nemmeno.
+INSOLUTO SU PORTAFOGLIO e ogni altro foglio non si aprono nemmeno: il file è
+letto in streaming (kpi_import._apri), dei fogli non richiesti non si legge una cella.
 
 verifiche() confronta i KPI copiati a mano nel DASHBOARD con il foglio da cui
 vengono: serve al caricamento (avvisi) e ai riquadri («✓ quadra con…»).
@@ -27,7 +28,9 @@ import kpi_import as ki
 COLONNE = ["foglio", "blocco", "ordine", "gruppo", "nome", "posizione", "colonna", "valore", "testo"]
 F_DIFFIDE, F_AGENZIE, F_AGING = "DIFFIDE E SOSPENSIONI", "PERFORMANCE AGENZIE", "AGING"
 RIGHE_SOTTO = 4
-MAX_RIGHE = 20000
+MAX_RIGHE = 200_000           # righe lette al massimo in un foglio (l'Aging scorre una riga alla volta)
+MAX_RIGHE_GRIGLIA = 5_000     # fogli tenuti in memoria come griglia: DASHBOARD, diffide, agenzie
+MAX_COLONNE = 200
 NOTA_SOLLECITI = "NOTA_SOLLECITI"      # codice-nota salvato con i valori (etichette doppie)
 
 
@@ -78,6 +81,26 @@ def _foglio(wb, *prefissi: str):
         if any(cc.norm(n).startswith(cc.norm(p)) for p in prefissi):
             return n
     return None
+
+
+def _griglia(ws) -> tuple[list, bool]:
+    """(righe, tagliato): il foglio come griglia, al massimo MAX_RIGHE_GRIGLIA
+    righe per MAX_COLONNE colonne. tagliato = sotto il limite c'erano altri
+    dati (le righe vuote in coda non contano)."""
+    righe = []
+    for r, riga in enumerate(ws.iter_rows(values_only=True)):
+        if r >= MAX_RIGHE:
+            break
+        if r < MAX_RIGHE_GRIGLIA:
+            righe.append(list(riga[:MAX_COLONNE]))
+        elif any(v not in (None, "") for v in riga):
+            return righe, True
+    return righe, False
+
+
+def _avviso_taglio(foglio: str) -> str:
+    return (f"Il foglio «{foglio}» ha più di {MAX_RIGHE_GRIGLIA:,} righe: ho letto solo le prime. "
+            "Controlla che sia il foglio giusto.").replace(",", ".")
 
 
 # =============================================================================
@@ -256,6 +279,8 @@ def leggi_aging(righe) -> tuple[list, list]:
     testa, somme, clienti, piani, col_piano = None, {}, 0, 0, None
     for r, riga in enumerate(righe):
         if r > MAX_RIGHE:
+            avvisi.append(f"Foglio Aging: più di {MAX_RIGHE:,} righe, ho sommato solo le prime: i totali "
+                          "per fascia sono incompleti.".replace(",", "."))
             break
         riga = list(riga)
         if testa is None:
@@ -389,15 +414,26 @@ def leggi(contenuto: bytes, nome_file: str = "") -> CreditoImportato:
         wb = ki._apri(contenuto, nome_file)
     except ki.ImportKPIError as e:
         raise ImportCreditoError(str(e).replace("la «Dashboard KPI»", "il file «KPI CREDITO»")) from e
+    try:
+        return _leggi(wb, contenuto)
+    finally:
+        wb.close()
+
+
+def _leggi(wb, contenuto: bytes) -> CreditoImportato:
     nome = _foglio(wb, "DASHBOARD")
     if nome is None:
-        raise ImportCreditoError("Non trovo il foglio DASHBOARD: controlla che sia l'Excel «KPI CREDITO».")
-    g = [list(r) for r in wb[nome].iter_rows(values_only=True)]
+        elenco = ", ".join(wb.sheetnames[:8]) + (" …" if len(wb.sheetnames) > 8 else "")
+        raise ImportCreditoError("Non trovo il foglio DASHBOARD: controlla che sia l'Excel «KPI CREDITO». "
+                                 f"Fogli trovati: {elenco}.")
+    g, tagliato = _griglia(wb[nome])
     titolo = next((_testo(v) for riga in g[:3] for v in riga if _testo(v)), "")
     if "MONITORING" in cc.norm(titolo):
         raise ImportCreditoError("Questo è il file «Dashboard KPI» dei KPI direzionali: caricalo dalla "
                                  "pagina Carica KPI del modulo KPI.")
     valori, testi, mancanti, avvisi = leggi_dashboard(g)
+    if tagliato:
+        avvisi.append(_avviso_taglio(nome))
     if len(mancanti) > len(cc.VOCI) / 2:
         raise ImportCreditoError(
             f"Nel foglio DASHBOARD mancano {len(mancanti)} indicatori su {len(cc.VOCI)}: non sembra "
@@ -413,15 +449,18 @@ def leggi(contenuto: bytes, nome_file: str = "") -> CreditoImportato:
     dettaglio, periodo = [], ""
     n = _foglio(wb, "DIFFIDE")
     if n:
-        righe, periodo = leggi_diffide([list(r) for r in wb[n].iter_rows(values_only=True)])
+        gg, tagliato = _griglia(wb[n])
+        righe, periodo = leggi_diffide(gg)
         dettaglio += righe
+        avvisi += [_avviso_taglio(n)] if tagliato else []
     else:
         avvisi.append("Manca il foglio DIFFIDE E SOSPENSIONI.")
     n = _foglio(wb, "PERFORMANCE AGENZIE")
     if n:
-        righe, av = leggi_agenzie([list(r) for r in wb[n].iter_rows(values_only=True)])
+        gg, tagliato = _griglia(wb[n])
+        righe, av = leggi_agenzie(gg)
         dettaglio += righe
-        avvisi += av
+        avvisi += av + ([_avviso_taglio(n)] if tagliato else [])
     else:
         avvisi.append("Manca il foglio PERFORMANCE AGENZIE.")
     n = _foglio(wb, "AGING")

@@ -8,6 +8,7 @@ Esecuzione (da dentro app\\):  .venv\\Scripts\\python.exe test_credito.py
 """
 from __future__ import annotations
 
+import io
 from contextlib import contextmanager
 from datetime import date
 
@@ -21,6 +22,7 @@ import credito_catalogo as cc
 import credito_dati as cd
 import credito_import as ci
 import dati_prova as dp
+import kpi_import as ki
 import db
 import kpi_dati
 import kpi_obiettivi as ko
@@ -97,6 +99,74 @@ def test_file_anomali():
     assert _imp(titolo="KPI CREDITO").societa is None
     print("OK - file anomali: KPI direzionali e file sbagliati rifiutati, voci mancanti ed etichette "
           "doppie segnalate, società da scegliere se manca nel titolo")
+
+
+def test_file_grandi():
+    """Il file si apre in streaming: un file grande o con un foglio enorme non
+    deve più far cadere il portale (successo l'11/12/2026 con un file da 40 MB)."""
+    import openpyxl
+
+    contenuto = dp.workbook_credito()
+    wb = ki._apri(contenuto, "x.xlsx")
+    assert wb.read_only, "sola lettura: dei fogli non richiesti non si legge una cella"
+    wb.close()
+    # un foglio enorme in più non cambia né il risultato né gli avvisi
+    base = openpyxl.load_workbook(io.BytesIO(contenuto))
+    extra = base.create_sheet("ESTRAZIONE CLIENTI")
+    for i in range(3000):
+        extra.append([f"C{i}", "Cliente di prova", i * 1.5])
+    buf = io.BytesIO()
+    base.save(buf)
+    a, b = ci.leggi(contenuto, "x.xlsx"), ci.leggi(buf.getvalue(), "x.xlsx")
+    assert (a.valori, a.dettaglio, a.avvisi) == (b.valori, b.dettaglio, b.avvisi)
+    # oltre il peso massimo: messaggio chiaro, il file non viene nemmeno aperto
+    vecchio = ki.MAX_FILE_MB
+    ki.MAX_FILE_MB = 0.001
+    try:
+        try:
+            ci.leggi(contenuto, "x.xlsx")
+            raise AssertionError("un file oltre il limite deve essere rifiutato")
+        except ci.ImportCreditoError as e:
+            assert "troppo grande" in str(e)
+    finally:
+        ki.MAX_FILE_MB = vecchio
+    # Aging più lungo del limite: totali incompleti, e si dice
+    wb = ki._apri(contenuto, "x.xlsx")
+    righe = list(wb[ci._foglio(wb, "AGING")].iter_rows(values_only=True))
+    wb.close()
+    vecchio = ci.MAX_RIGHE
+    ci.MAX_RIGHE = len(righe) - 2          # il limite cade prima dell'ultima riga di clienti
+    try:
+        _, avvisi = ci.leggi_aging(righe)
+        assert any("totali per fascia sono incompleti" in x for x in avvisi)
+    finally:
+        ci.MAX_RIGHE = vecchio
+    assert not any("incompleti" in x for x in a.avvisi)
+    # griglia: oltre il limite si taglia e lo si dice; le righe vuote in coda non contano
+    ws = openpyxl.Workbook().active
+    for i in range(12):
+        ws.append([f"riga {i}", i])
+    vecchio = ci.MAX_RIGHE_GRIGLIA
+    ci.MAX_RIGHE_GRIGLIA = 10
+    try:
+        g, tagliato = ci._griglia(ws)
+        assert len(g) == 10 and tagliato and "più di 10 righe" in ci._avviso_taglio("DASHBOARD")
+        ci.MAX_RIGHE_GRIGLIA = 12
+        assert ci._griglia(ws) == ([[f"riga {i}", i] for i in range(12)], False)
+    finally:
+        ci.MAX_RIGHE_GRIGLIA = vecchio
+    # senza DASHBOARD: l'errore elenca i fogli trovati (serve a capire che file è)
+    altro = openpyxl.Workbook()
+    altro.active.title = "Estrazione"
+    buf = io.BytesIO()
+    altro.save(buf)
+    try:
+        ci.leggi(buf.getvalue(), "x.xlsx")
+        raise AssertionError("senza DASHBOARD il file va rifiutato")
+    except ci.ImportCreditoError as e:
+        assert "Fogli trovati: Estrazione" in str(e)
+    print("OK - file grandi: lettura in streaming, peso massimo, Aging e griglie oltre il limite segnalati, "
+          "fogli elencati se manca il DASHBOARD")
 
 
 def test_controlli_che_non_quadrano():
@@ -435,6 +505,7 @@ if __name__ == "__main__":
     test_lettura()
     test_riservatezza()
     test_file_anomali()
+    test_file_grandi()
     test_controlli_che_non_quadrano()
     test_catalogo()
     test_obiettivi_logica()

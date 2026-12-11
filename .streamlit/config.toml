@@ -17,6 +17,7 @@ toolbarMode = "minimal"         # niente «Deploy» nella barra in alto
 headless = true
 enableXsrfProtection = true
 enableCORS = false
+maxUploadSize = 100             # MB: come kpi_import.MAX_FILE_MB (i file si leggono in streaming)
 
 [browser]
 gatherUsageStats = false
