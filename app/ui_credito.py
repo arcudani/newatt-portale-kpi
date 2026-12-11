@@ -27,6 +27,7 @@ import branding
 import credito_catalogo as cc
 import credito_dati as cd
 import credito_import as ci
+import file_condivisi as fc
 import formato as fmt
 import kpi_catalogo as kc
 import kpi_obiettivi as ko
@@ -600,7 +601,43 @@ def pagina_carica() -> None:
             imp = None
         if imp is not None:
             _anteprima(imp, file.name, utente, perimetro)
+        if fc.attiva():
+            _pannello_invio(file.getvalue(), file.name, utente)
     _storico(ruolo, perimetro, utente)
+
+
+def _pannello_invio(contenuto: bytes, nome_file: str, utente: str) -> None:
+    """Invio TEMPORANEO del file intero a chi sviluppa il portale (vedi
+    file_condivisi): compare solo quando l'invio è acceso dal database."""
+    peso = f"{len(contenuto) / 1024 / 1024:.1f}".replace(".", ",")
+    with st.container(key="panel_invio"):
+        st.markdown("<div class='mg-panel-title'>Invia il file a Daniele</div>", unsafe_allow_html=True)
+        st.markdown(
+            "<div class='mg-dom'>Se il file ha una <b>struttura nuova</b> e il portale non lo legge, puoi "
+            "mandarlo così com'è a Daniele, che adatta la lettura. <b>Attenzione:</b> a differenza del "
+            "caricamento normale, qui il file viene conservato <b>per intero</b>, compresi gli eventuali "
+            "dati dei clienti, finché Daniele non lo scarica; poi viene cancellato. Questa funzione è "
+            "temporanea.</div>", unsafe_allow_html=True)
+        nota = st.text_input("Nota per Daniele (facoltativa)", key="cr_invio_nota", max_chars=500,
+                             placeholder="Es. nuovo tracciato del credito, da dicembre in poi")
+        capito = st.checkbox(f"Ho capito: invio «{nome_file}» ({peso} MB) per intero", key="cr_invio_ok")
+        if st.button("Invia il file", key="cr_invio_btn", disabled=not capito):
+            barra = st.progress(0.0, text="Invio in corso: non chiudere la pagina…")
+            try:
+                numero = fc.invia(contenuto, nome_file, "credito", utente, nota,
+                                  avanzamento=lambda q: barra.progress(min(q, 1.0),
+                                                                       text=f"Invio in corso: {q:.0%}"))
+            except fc.InvioError as e:
+                barra.empty()
+                st.warning(str(e))
+            except Exception as e:  # noqa: BLE001
+                barra.empty()
+                st.error("**Invio non riuscito.** Riprova tra poco; se si ripete avvisa Daniele. "
+                         f"Dettaglio tecnico: {type(e).__name__}: {e}")
+            else:
+                barra.empty()
+                st.success(f"File inviato (invio n. {numero}, {peso} MB). Daniele lo trova da subito: "
+                           "non serve fare altro.")
 
 
 def _anteprima(imp: ci.CreditoImportato, nome_file: str, utente: str, perimetro: list) -> None:

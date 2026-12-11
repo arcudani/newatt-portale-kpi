@@ -48,6 +48,13 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
     Credito: dei fogli non richiesti non si legge una cella. Aperto per intero un file costa ~60 MB di RAM per MB e
     l'11/12/2026 un file da 40 MB ha fatto cadere l'app su SCC («Oh no», nessun log). Limiti: `MAX_FILE_MB` = 100
     (uguale a `maxUploadSize` nei due `config.toml`), griglie a 5.000 righe, Aging a 200.000: oltre, un avviso.
+  - `file_condivisi.py` — **invio TEMPORANEO di un file intero** a chi sviluppa (riquadro «Invia il file a Daniele»
+    in Carica credito, per i file con struttura nuova). È l'unico punto in cui un file resta salvato per intero,
+    quindi anche con dati di clienti: tabelle `file_condivisi` + `file_condivisi_pezzi` (bytea da 1 MB, migrazione
+    `file_condivisi_temporaneo`). **Si accende e si spegne dal DB, senza push**: il riquadro compare solo se
+    `kpi_portale` ha INSERT su `file_condivisi_pezzi` (`REVOKE INSERT` = spento). Il portale scrive i pezzi ma non
+    può rileggerli; lo scarico si fa dal PC con `_logs\scarica_file_condiviso.py` (serve un GRANT SELECT
+    temporaneo), poi le righe si cancellano. Da rimuovere del tutto quando non serve più.
   - `credito_import.py` — legge SOLO DASHBOARD, DIFFIDE E SOSPENSIONI, PERFORMANCE AGENZIE e i **totali** dell'Aging
     (somme per fascia e conteggi: nessuna riga di cliente esce dal parser); INSOLUTO SU PORTAFOGLIO non si apre.
     `verifiche()` confronta i KPI del DASHBOARD con i fogli di dettaglio (✓ quadra / ⚠ da controllare).

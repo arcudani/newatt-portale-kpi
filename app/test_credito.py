@@ -22,6 +22,7 @@ import credito_catalogo as cc
 import credito_dati as cd
 import credito_import as ci
 import dati_prova as dp
+import file_condivisi as fc
 import kpi_import as ki
 import db
 import kpi_dati
@@ -167,6 +168,128 @@ def test_file_grandi():
         assert "Fogli trovati: Estrazione" in str(e)
     print("OK - file grandi: lettura in streaming, peso massimo, Aging e griglie oltre il limite segnalati, "
           "fogli elencati se manca il DASHBOARD")
+
+
+def test_invio_file_temporaneo():
+    """Invio temporaneo del file intero (file_condivisi): pezzi, impronta,
+    limiti, e il riquadro che compare solo quando l'invio è acceso."""
+    import hashlib
+
+    dati = bytes(range(256)) * 10_000                         # 2,56 MB finti
+    parti = fc.pezzi(dati)
+    assert len(parti) == 3 and all(len(p) <= fc.PEZZO for p in parti) and fc.pezzi(b"") == []
+    assert fc.ricomponi(parti, hashlib.sha256(dati).hexdigest()) == dati
+    try:
+        fc.ricomponi(parti[:-1], hashlib.sha256(dati).hexdigest())
+        raise AssertionError("un file incompleto non deve passare il controllo dell'impronta")
+    except ValueError:
+        pass
+
+    class _Cur:
+        def __init__(self, log):
+            self.log = log
+
+        def execute(self, sql, params=()):
+            self.log.append((sql.split()[2], params))
+
+        def fetchone(self):
+            return {"id": 7}
+
+    class _Conn:
+        def __init__(self, log):
+            self.log = log
+
+        def cursor(self):
+            return _Cur(self.log)
+
+        @contextmanager
+        def transaction(self):
+            yield
+
+    log, risposte = [], {"sha": [], "somma": [(0,)]}
+
+    @contextmanager
+    def _connect(**_):
+        yield _Conn(log)
+
+    def _query(sql, params=None, base=""):
+        return risposte["sha"] if "sha256 =" in sql else risposte["somma"]
+
+    orig = db.connect, db.query
+    db.connect, db.query = _connect, _query
+    try:
+        passi = []
+        assert fc.invia(dati, "nuovo tracciato.xlsx", "credito", "Tester", " nota ", passi.append) == 7
+        assert [x[0] for x in log] == [fc.T_FILE] + [fc.T_PEZZI] * 3 and passi[-1] == 1.0
+        assert log[0][1][:3] == ("credito", "nuovo tracciato.xlsx", len(dati)) and log[0][1][5] == "nota"
+        assert b"".join(x[1][2] for x in log[1:]) == dati and [x[1][1] for x in log[1:]] == [0, 1, 2]
+        for caso, atteso in ((lambda: fc.invia(b"", "x", "credito", "T"), "vuoto"),):
+            try:
+                caso()
+                raise AssertionError(atteso)
+            except fc.InvioError as e:
+                assert atteso in str(e)
+        risposte["sha"] = [(3,)]
+        try:
+            fc.invia(dati, "x.xlsx", "credito", "T")
+            raise AssertionError("un doppione va rifiutato")
+        except fc.InvioError as e:
+            assert "già arrivato (invio n. 3)" in str(e)
+        risposte["sha"], risposte["somma"] = [], [(fc.MAX_TOTALE_MB * 1024 * 1024,)]
+        try:
+            fc.invia(dati, "x.xlsx", "credito", "T")
+            raise AssertionError("senza spazio l'invio va rifiutato")
+        except fc.InvioError as e:
+            assert "spazio" in str(e)
+        vecchio, fc.MAX_FILE_MB = fc.MAX_FILE_MB, 1
+        try:
+            fc.invia(dati, "x.xlsx", "credito", "T")
+            raise AssertionError("oltre il peso massimo l'invio va rifiutato")
+        except fc.InvioError as e:
+            assert "massimo è 1 MB" in str(e)
+        finally:
+            fc.MAX_FILE_MB = vecchio
+        # spento se il database non risponde o il permesso non c'è
+        db.query = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("giù"))
+        assert fc.attiva.__wrapped__() is False
+        db.query = lambda *a, **k: [(False,)]
+        assert fc.attiva.__wrapped__() is False
+        db.query = lambda *a, **k: [(True,)]
+        assert fc.attiva.__wrapped__() is True
+    finally:
+        db.connect, db.query = orig
+
+    # il riquadro: avviso sui dati interi, conferma obbligatoria, esito
+    def _script():
+        import ui_credito as u
+        u._pannello_invio(b"x" * 2048, "nuovo tracciato.xlsx", "Tester")
+
+    inviati = []
+    orig_invia = fc.invia
+    fc.invia = lambda contenuto, nome, modulo, utente, nota="", avanzamento=None: (
+        inviati.append((len(contenuto), nome, modulo, utente, nota)) or 12)
+    try:
+        at = AppTest.from_function(_script, default_timeout=60)
+        at.run()
+        assert not at.exception, [str(e.value)[:300] for e in at.exception]
+        assert "per intero" in _testo(at) and "temporanea" in _testo(at)
+        assert at.button(key="cr_invio_btn").disabled, "senza la conferma non si invia"
+        at.checkbox(key="cr_invio_ok").check().run()
+        at.text_input(key="cr_invio_nota").set_value("tracciato di dicembre").run()
+        at.button(key="cr_invio_btn").click().run()
+        assert not at.exception and inviati == [(2048, "nuovo tracciato.xlsx", "credito", "Tester",
+                                                 "tracciato di dicembre")]
+        assert any("invio n. 12" in str(x.value) for x in at.success)
+
+        def _rifiuta(*a, **k):
+            raise fc.InvioError("Questo stesso file è già arrivato (invio n. 12)")
+        fc.invia = _rifiuta
+        at.button(key="cr_invio_btn").click().run()
+        assert not at.exception and any("già arrivato" in str(x.value) for x in at.warning)
+    finally:
+        fc.invia = orig_invia
+    print("OK - invio temporaneo del file: pezzi e impronta, una transazione, doppioni, spazio e peso massimo, "
+          "spento senza permesso, riquadro con conferma")
 
 
 def test_controlli_che_non_quadrano():
@@ -506,6 +629,7 @@ if __name__ == "__main__":
     test_riservatezza()
     test_file_anomali()
     test_file_grandi()
+    test_invio_file_temporaneo()
     test_controlli_che_non_quadrano()
     test_catalogo()
     test_obiettivi_logica()
