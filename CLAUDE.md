@@ -40,10 +40,17 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
   altri moduli restano registrate ma nascoste, così i link diretti e i satelliti funzionano.
 - **Modulo Credito** (dicembre 2026; area `"credito"`, profilo proprio in `kpi_utenti_moduli`): Excel mensile
   «KPI CREDITO», **stesso formato per le tre società**, caricato da admin e caricatori del modulo.
-  - `credito_catalogo.py` — 46 voci del DASHBOARD cercate **per etichetta** (valore a destra o sotto, importo accanto,
-    «originariamente scaduto» dei recovery rate; una riga per anno `SCADUTO_<anno>_*`), 15 riquadri in 3 famiglie
-    (Business, Qualità base clienti, Processo di incasso), KPI del confronto, KPI con obiettivo.
-    **Mese del report = ultimo mese chiuso** (M-1 del file: il file del 02/12 è il report di novembre).
+  - `credito_catalogo.py` — 39 voci del DASHBOARD cercate **per etichetta** (valore a destra o sotto, anche dopo
+    le righe di descrizione e «Percentuale / Importo»; importo accanto, «originariamente scaduto» dei recovery rate;
+    una riga per anno `SCADUTO_<anno>_*`), 15 riquadri in 3 famiglie (Business, Qualità base clienti, Processo di
+    incasso), KPI del confronto, KPI con obiettivo. **Mese del report = ultimo mese chiuso** (M-1 del file: il file
+    del 02/12 è il report di novembre). **Formato = file dell'11/12/2026** (cartella Drive `E_KPI\CREDITO`):
+    recovery rate «(Attivi)» al posto del «PORTFOLIO», Sistema Cliente in euro, messa in mora M-1 e M-2, insoluto
+    del mese SDD + PagoPA, eventi del mese a M-1. Differenze tra società gestite: LifeGate scrive lo scaduto dei
+    soli attivi (etichetta alternativa → nota «Solo clienti attivi», niente confronto con le agenzie), «AGENZIA»
+    al singolare, colonna Aging «cash at risk», DIFFIDE col periodo; Gazel DIFFIDE a blocchi per mese.
+    Il seguito delle etichette a prefisso (`nota_resto`: «(Periodo osservato …)», «(Attivi)») è salvato come nota
+    del KPI e mostrato nel riquadro. **La colonna NOTE del DASHBOARD non si legge mai** (cita clienti per nome).
   - **Gli Excel si aprono in streaming** (`kpi_import._apri`: `read_only=True` + `reset_dimensions()`), sia KPI sia
     Credito: dei fogli non richiesti non si legge una cella. Aperto per intero un file costa ~60 MB di RAM per MB e
     l'11/12/2026 un file da 40 MB ha fatto cadere l'app su SCC («Oh no», nessun log). Limiti: `MAX_FILE_MB` = 100

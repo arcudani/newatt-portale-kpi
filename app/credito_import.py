@@ -31,7 +31,6 @@ RIGHE_SOTTO = 4
 MAX_RIGHE = 200_000           # righe lette al massimo in un foglio (l'Aging scorre una riga alla volta)
 MAX_RIGHE_GRIGLIA = 5_000     # fogli tenuti in memoria come griglia: DASHBOARD, diffide, agenzie
 MAX_COLONNE = 200
-NOTA_SOLLECITI = "NOTA_SOLLECITI"      # codice-nota salvato con i valori (etichette doppie)
 
 
 class ImportCreditoError(Exception):
@@ -107,12 +106,19 @@ def _avviso_taglio(foglio: str) -> str:
 # DASHBOARD
 # =============================================================================
 
+def _colonne_note(g: list) -> set:
+    """Colonne con intestazione «NOTE»: testo libero che può citare clienti per
+    nome, quindi non si legge mai (nemmeno per cercarci le etichette)."""
+    return {c for riga in g[:40] for c, v in enumerate(riga) if cc.norm(_testo(v)) == "NOTE"}
+
+
 def _indice(g: list) -> dict:
     """etichetta normalizzata -> [(riga, colonna)] in ordine di colonna e riga."""
     idx: dict = {}
+    escluse = _colonne_note(g)
     for r, riga in enumerate(g):
         for c, v in enumerate(riga):
-            t = cc.norm(_testo(v))
+            t = "" if c in escluse else cc.norm(_testo(v))
             if t:
                 idx.setdefault(t, []).append((r, c))
     for k in idx:
@@ -121,7 +127,29 @@ def _indice(g: list) -> dict:
 
 
 def _etichette_note() -> set:
-    return {cc.norm(e) for v in cc.VOCI for e, _ in v.etichette}
+    return {cc.norm(e[0]) for v in cc.VOCI for e in v.etichette}
+
+
+_TUTTE = None
+
+
+def _etichette_lunghe(e: str) -> list:
+    """Etichette di altre voci che cominciano con `e` e sono più lunghe: con
+    l'etichetta a prefisso non vanno prese (la voce «X» a prefisso non deve
+    prendere la riga della voce «X SENZA PDR»)."""
+    global _TUTTE
+    if _TUTTE is None:
+        _TUTTE = sorted(_etichette_note(), key=len)
+    return [x for x in _TUTTE if len(x) > len(e) and x.startswith(e)]
+
+
+def _resto(testo: str, etichetta: str) -> str:
+    """Quello che nel file segue l'etichetta, es. «Periodo osservato 24/11-02/12»."""
+    n = len(cc.norm(etichetta))
+    for i in range(len(testo) + 1):
+        if len(cc.norm(testo[:i])) >= n:
+            return testo[i:].strip(" ()/-–:")
+    return ""
 
 
 def _valore(g: list, r: int, c: int, etichette: set) -> tuple[Optional[float], Optional[float]]:
@@ -147,27 +175,36 @@ def _base(g: list, r: int, c: int) -> Optional[float]:
     return None
 
 
-def _posizione(idx: dict, v: cc.Voce) -> tuple[Optional[tuple], int]:
-    for etichetta, occ in v.etichette:
+def _posizione(idx: dict, v: cc.Voce) -> tuple[Optional[tuple], str, str]:
+    """(posizione, etichetta trovata, nota dell'etichetta alternativa)."""
+    for etichetta, occ, *nota in v.etichette:
         e = cc.norm(etichetta)
         if v.prefisso:
-            pos = sorted((rc for k, lista in idx.items() if k.startswith(e) for rc in lista),
+            lunghe = _etichette_lunghe(e)
+            pos = sorted((rc for k, lista in idx.items()
+                          if k.startswith(e) and not any(k.startswith(x) for x in lunghe) for rc in lista),
                          key=lambda rc: (rc[1], rc[0]))
         else:
             pos = idx.get(e, [])
         if len(pos) >= occ:
-            return pos[occ - 1], occ
-    return None, 0
+            return pos[occ - 1], etichetta, (nota[0] if nota else "")
+    return None, "", ""
+
+
+def _nota_resto(testo: str, etichetta: str) -> str:
+    resto = _resto(testo, etichetta)
+    return cc.SOLO_ATTIVI if cc.norm(resto) == "ATTIVI" else resto
 
 
 def leggi_dashboard(g: list) -> tuple[dict, dict, list, list]:
-    """(valori, testi, mancanti, avvisi) dal foglio DASHBOARD come griglia."""
+    """(valori, testi, mancanti, avvisi) dal foglio DASHBOARD come griglia.
+    testi = note delle etichette (codice -> testo), mai la colonna NOTE."""
     idx, note = _indice(g), _etichette_note()
     valori: dict = {}
     testi: dict = {}
     mancanti, avvisi = [], []
     for v in cc.VOCI:
-        pos, occ = _posizione(idx, v)
+        pos, etichetta, nota = _posizione(idx, v)
         if pos is None:
             mancanti.append(v.codice)
             valori[v.codice] = None
@@ -178,11 +215,17 @@ def leggi_dashboard(g: list) -> tuple[dict, dict, list, list]:
             valori[v.importo] = importo
         if v.base:
             valori[v.base] = _base(g, *pos)
-        if occ > 1:
-            msg = (f"Nel DASHBOARD l'etichetta «{v.etichette[-1][0]}» compare due volte: la seconda "
-                   f"è letta come «{v.etichetta}». Se non è così, correggi l'etichetta nel file.")
-            avvisi.append(msg)
-            testi[NOTA_SOLLECITI] = "Etichette doppie nel file: la seconda riga è letta come «contando gli SDD»."
+        if v.nota_resto:
+            nota = _nota_resto(_testo(_cella(g, *pos)), etichetta) or nota
+        if nota:
+            testi[v.codice] = nota
+        if v.codice == "PDR_DEFAULT_PCT":              # «Annullati 10 PDR su 102 …» sotto l'etichetta
+            r, c = pos
+            for rr in range(r + 1, r + 1 + RIGHE_SOTTO):
+                m = cc.RE_PDR.search(_testo(_cella(g, rr, c)))
+                if m:
+                    valori["PDR_ANNULLATI_N"], valori["PDR_N"] = float(m.group(1)), float(m.group(2))
+                    break
     for k, lista in idx.items():                       # una riga per anno
         m = cc.RE_SCADUTO_ANNO.match(k)
         if m:
@@ -201,10 +244,35 @@ def _riga(foglio, blocco, ordine, gruppo, nome, pos, colonna, valore=None, testo
             "posizione": int(pos), "colonna": colonna, "valore": valore, "testo": testo}
 
 
+COLONNE_DIFFIDE = {1: "Valore", 2: "Numero", 3: "Percentuale"}     # senza intestazione
+
+
+def _colonna_diffide(intestazione: str, c: int, n: float) -> str:
+    """Nome uniforme della colonna: Valore · Importo (€) · Numero · Percentuale.
+    Il formato del 12/2026 scrive «Ottobre – Valore», «Totale – %» e lascia
+    senza intestazione la colonna delle percentuali: lì decide il numero
+    (una frazione non intera è una percentuale)."""
+    t = cc.norm(intestazione)
+    if "%" in t or "PERCENTUALE" in t:
+        return "Percentuale"
+    if "NUMERO" in t:
+        return "Numero"
+    if "IMPORTO" in t:
+        return "Importo"
+    if "VALORE" in t:
+        return "Valore"
+    if c > 1 and abs(n) <= 1.5 and n != int(n):
+        return "Percentuale"
+    return COLONNE_DIFFIDE.get(c, f"Colonna {c + 1}")
+
+
 def leggi_diffide(g: list) -> tuple[list, str]:
-    """Righe del foglio DIFFIDE E SOSPENSIONI e periodo di riferimento."""
+    """Righe del foglio DIFFIDE E SOSPENSIONI e periodo di riferimento.
+    Blocchi: una riga con testo e senza numeri apre un blocco (Diffide,
+    «DIFFIDE OTTOBRE», «SOSPENSIONI Novembre», Piani di rientro…); le sue
+    intestazioni valgono fino alla prossima riga di intestazioni."""
     out, periodo = [], ""
-    colonne = {1: "Valore", 2: "Numero", 3: "Percentuale"}
+    colonne: dict = {}
     blocco = "Diffide"
     for r, riga in enumerate(g):
         a = _testo(_cella(g, r, 0))
@@ -223,17 +291,22 @@ def leggi_diffide(g: list) -> tuple[list, str]:
             blocco = a
             continue
         for c, n in numeri:
-            out.append(_riga(F_DIFFIDE, blocco, r, "", a, c, colonne.get(c, f"Colonna {c + 1}"), n))
+            out.append(_riga(F_DIFFIDE, blocco, r, "", a, c, _colonna_diffide(colonne.get(c, ""), c, n), n))
     return out, periodo
 
 
+def _testa_agenzie(v) -> bool:
+    return cc.norm(_testo(v)) in ("AGENZIE", "AGENZIA")
+
+
 def leggi_agenzie(g: list) -> tuple[list, list]:
-    """Agenzie e agenti dei blocchi affiancati di PERFORMANCE AGENZIE."""
+    """Agenzie e agenti dei blocchi affiancati di PERFORMANCE AGENZIE
+    (intestazione «AGENZIE», in LifeGate «AGENZIA»)."""
     out, avvisi = [], []
-    testa = next((r for r, riga in enumerate(g) if any(cc.norm(_testo(v)) == "AGENZIE" for v in riga)), None)
+    testa = next((r for r, riga in enumerate(g) if any(_testa_agenzie(v) for v in riga)), None)
     if testa is None:
         return [], ["Foglio PERFORMANCE AGENZIE: non trovo l'intestazione AGENZIE, non lo salvo."]
-    inizi = [c for c, v in enumerate(g[testa]) if cc.norm(_testo(v)) == "AGENZIE"]
+    inizi = [c for c, v in enumerate(g[testa]) if _testa_agenzie(v)]
     for i, s in enumerate(inizi, start=1):
         titolo = next((_testo(_cella(g, r, s)) for r in range(testa - 1, -1, -1)
                        if _testo(_cella(g, r, s)) and r > 0 and i > 1), "")
@@ -267,7 +340,7 @@ def leggi_agenzie(g: list) -> tuple[list, list]:
 def _colonna_aging(intestazione: str) -> bool:
     n = cc.norm(intestazione)
     return (n == "SCADUTOATTUALE" or n in dict(cc.FASCE_AGING) or n.startswith("SCADUTODAPIUDI60")
-            or n.startswith("SCADUTODAPIDI60"))
+            or n.startswith("SCADUTODAPIDI60") or n.startswith("CASHATRISK"))   # LifeGate: «cash at risk»
 
 
 def leggi_aging(righe) -> tuple[list, list]:
@@ -337,6 +410,24 @@ def _cerca(dettaglio: list, foglio: str, nome_inizia: str, colonna_inizia: str,
     return float(righe[0]["valore"]) if righe else None
 
 
+def _blocchi(dettaglio: list, foglio: str, inizia: str) -> list:
+    """Blocchi di un foglio il cui nome comincia con `inizia`, nell'ordine del foglio."""
+    pos: dict = {}
+    for d in dettaglio:
+        if d["foglio"] == foglio and cc.norm(d["blocco"]).startswith(cc.norm(inizia)):
+            pos[d["blocco"]] = min(pos.get(d["blocco"], d["ordine"]), d["ordine"])
+    return sorted(pos, key=pos.get)
+
+
+def _in_blocco(dettaglio: list, foglio: str, blocco: str, nomi: tuple, colonna: str) -> Optional[float]:
+    for nome in nomi:
+        for d in dettaglio:
+            if (d["foglio"] == foglio and d["blocco"] == blocco and d["valore"] is not None
+                    and cc.norm(d["nome"]).startswith(cc.norm(nome)) and d["colonna"] == colonna):
+                return float(d["valore"])
+    return None
+
+
 def _eur(x: float) -> str:
     return f"{x:,.0f} €".replace(",", ".")
 
@@ -356,26 +447,39 @@ def verifiche(valori: dict, dettaglio: list, testi: Optional[dict] = None) -> di
         out[chiave] = (("ok", f"quadra con {fonte}") if abs(a - b) <= tol else
                        ("ko", f"non quadra con {fonte}: {fmt(a)} contro {fmt(b)}"))
 
+    aging = _cerca(dettaglio, F_AGING, "Totale", "Scaduto da pi")
     confronta("cash_risk", valori.get("CASH_RISK_60"),
-              _cerca(dettaglio, F_AGING, "Totale", "Scaduto da pi"), 1, _eur, "l'Aging")
-    tot_agenzie = _cerca(dettaglio, F_AGENZIE, "TOTALE", "INSOLUTO PER AGENZIA", 1)
-    confronta("scaduto", valori.get("SCADUTO_EUR"), tot_agenzie, 1, _eur, "le agenzie")
+              aging if aging is not None else _cerca(dettaglio, F_AGING, "Totale", "Cash at risk"),
+              1, _eur, "l'Aging")
+    # le agenzie sono lo scaduto di tutti i clienti: con lo scaduto dei soli attivi non si confronta
+    if (testi or {}).get("SCADUTO_PCT") != cc.SOLO_ATTIVI:
+        tot_agenzie = _cerca(dettaglio, F_AGENZIE, "TOTALE", "INSOLUTO PER AGENZIA", 1)
+        confronta("scaduto", valori.get("SCADUTO_EUR"), tot_agenzie, 1, _eur, "le agenzie")
     anni = [v for k, v in valori.items() if re.fullmatch(r"SCADUTO_20\d\d_EUR", k) and v is not None]
     if anni and valori.get("SCADUTO_EUR") is not None and abs(sum(anni) - valori["SCADUTO_EUR"]) > 1:
         out["scaduto"] = ("ko", f"la somma per anno ({_eur(sum(anni))}) non è lo scaduto totale "
                                 f"({_eur(valori['SCADUTO_EUR'])})")
-    confronta("diffide", valori.get("MESSA_MORA_PCT"),
-              _cerca(dettaglio, F_DIFFIDE, "Recuperato entro 15", "Percentuale"), 0.0005, _pct,
-              "Diffide e sospensioni")
-    if out.get("diffide", ("ok",))[0] == "ok":
+    m1, sdd, pago = (valori.get(k) for k in ("SCADUTO_M1_EUR", "SCADUTO_M1_SDD_EUR", "SCADUTO_M1_PAGOPA_EUR"))
+    if None not in (m1, sdd, pago) and abs(sdd + pago - m1) > 1:
+        out["scaduto_mese"] = ("ko", f"insoluto delle fatture del mese {_eur(m1)}, ma SDD + PagoPA = "
+                                     f"{_eur(sdd + pago)}")
+    # messa in mora = «Recuperato entro 15 giorni» delle diffide: l'ultimo blocco
+    # è il mese del report (M-1), quello prima il mese prima (M-2)
+    diffide = _blocchi(dettaglio, F_DIFFIDE, "DIFFIDE")
+    for codice, i in (("MESSA_MORA_M1_PCT", -1), ("MESSA_MORA_M2_PCT", -2)):
+        if len(diffide) >= -i and out.get("diffide", ("ok",))[0] == "ok":
+            confronta("diffide", valori.get(codice),
+                      _in_blocco(dettaglio, F_DIFFIDE, diffide[i], ("Recuperato entro 15",), "Percentuale"),
+                      0.0005, _pct, "Diffide e sospensioni")
+    sospensioni = _blocchi(dettaglio, F_DIFFIDE, "SOSPENSIONI")
+    if sospensioni and out.get("diffide", ("ok",))[0] == "ok":
         confronta("diffide", valori.get("SOSPENSIONE_PAG_PCT"),
-                  _cerca(dettaglio, F_DIFFIDE, "Pagato dopo la sospensione", "Percentuale"), 0.0005, _pct,
-                  "Diffide e sospensioni")
+                  _in_blocco(dettaglio, F_DIFFIDE, sospensioni[-1],
+                             ("Pagato dopo la sospensione", "Recuperato senza limiti"), "Percentuale"),
+                  0.0005, _pct, "Diffide e sospensioni")
     r, c = valori.get("RIMBORSI_PCT"), valori.get("CESSAZIONI_PCT")
     if r is not None and c is not None and r != 0 and abs(r - c) < 1e-12:
         out["eventi"] = ("ko", "rimborsi e cessazioni hanno lo stesso identico valore: controlla il file")
-    if (testi or {}).get(NOTA_SOLLECITI):
-        out["solleciti"] = ("ko", "etichette doppie nel file: «contando gli SDD» da confermare")
     tot, att, ces = (valori.get(f"RR_M1{s}_CASH") for s in ("", "_ATT", "_CES"))
     if None not in (tot, att, ces) and abs(tot - att - ces) > 1:
         out["recovery_m1"] = ("ko", f"cash recuperato del mese {_eur(tot)}, ma attivi + cessati = "
@@ -443,6 +547,10 @@ def _leggi(wb, contenuto: bytes) -> CreditoImportato:
     if mancanti:
         avvisi.append(f"Nel DASHBOARD non trovo {len(mancanti)} indicatori: "
                       + ", ".join(f"«{cc.PER_CODICE[c].etichette[0][0]}»" for c in mancanti) + ".")
+    vuoti = [v for v in cc.VOCI if v.codice not in mancanti and valori.get(v.codice) is None]
+    if vuoti:
+        avvisi.append(f"Nel DASHBOARD {len(vuoti)} indicatori hanno l'etichetta ma nessun numero (cella vuota): "
+                      + ", ".join(f"«{v.etichette[0][0]}»" for v in vuoti) + ". Nel portale restano vuoti.")
     data_rif = _data_rif(wb, g)
     anno, mese = cc.sposta(data_rif.year, data_rif.month, -1) if data_rif else (None, None)
 
@@ -470,8 +578,8 @@ def _leggi(wb, contenuto: bytes) -> CreditoImportato:
         avvisi += av
     else:
         avvisi.append("Manca il foglio Aging.")
-    for chiave, (esito, testo) in verifiche(valori, dettaglio, testi).items():
-        if esito == "ko" and chiave != "solleciti":     # le etichette doppie sono già negli avvisi
+    for esito, testo in verifiche(valori, dettaglio, testi).values():
+        if esito == "ko":
             avvisi.append(f"Controllo: {testo}.")
     return CreditoImportato(societa=societa, titolo=titolo, data_rif=data_rif, anno=anno, mese=mese,
                             valori=valori, dettaglio=dettaglio, avvisi=avvisi, mancanti=mancanti,
@@ -480,9 +588,10 @@ def _leggi(wb, contenuto: bytes) -> CreditoImportato:
 
 
 def righe_valori(imp: CreditoImportato) -> list[tuple[str, Optional[float], str]]:
-    """(codice, valore, testo) da salvare in credito_valori."""
-    out = [(k, v, "") for k, v in imp.valori.items()]
-    out += [(k, None, t) for k, t in imp.testi.items()]
+    """(codice, valore, testo) da salvare in credito_valori: una riga per
+    codice (chiave primaria), valore e nota dell'etichetta insieme."""
+    out = [(k, v, imp.testi.get(k, "")) for k, v in imp.valori.items()]
+    out += [(k, None, t) for k, t in imp.testi.items() if k not in imp.valori]
     if imp.periodo_diffide:
         out.append(("PERIODO_DIFFIDE", None, imp.periodo_diffide))
     return out

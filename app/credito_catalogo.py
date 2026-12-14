@@ -6,14 +6,25 @@ Funzioni pure, nessun IO. Ogni Voce dice DOVE si trova nel foglio (etichetta
 esatta, con le alternative) e COME si legge; ogni Tessera dice come si mostra
 nella Panoramica.
 
+Formato: quello dei file dell'11/12/2026 (cartella E_KPI\\CREDITO): sotto
+molte etichette c'è una riga di descrizione («Fatture pagate tra…») e poi
+«Percentuale / Importo», prima del valore.
+
 Dove si trova il valore di un'etichetta (credito_import.leggi):
-  * a destra nella stessa riga, se lì c'è un numero (es. «INCASSO TOTALE»);
+  * a destra nella stessa riga, se lì c'è un numero (es. «SDD INSOLUTO»);
   * altrimenti il primo numero sotto, nella stessa colonna, entro 4 righe
-    (saltando le righe di testo come «Percentuale» / «Importo»);
+    (saltando le righe di testo: descrizione, «Percentuale» / «Importo»);
   * `importo`: il numero accanto al valore (colonna dopo), es. l'importo
     incassato accanto alla percentuale;
   * `base`: per i recovery rate, il numero a destra di «ORIGINARIAMENTE
     SCADUTO…» sotto il titolo.
+
+Note dell'etichetta (salvate come testo del KPI e mostrate nel riquadro):
+  * `prefisso`: quello che segue l'etichetta nel file, es. «(Periodo
+    osservato 24/11-02/12)» delle strong call;
+  * etichetta alternativa con nota, es. LifeGate scrive lo scaduto dei soli
+    attivi: (etichetta, occorrenza, "Solo clienti attivi").
+La colonna NOTE del DASHBOARD non si legge mai: può citare clienti per nome.
 
 Rif. temporali (il mese del report è M-1, l'ultimo mese chiuso: il file del
 02/12 è il report di novembre):  M-1 = mese del report · M-2 = mese prima ·
@@ -39,13 +50,14 @@ def norm(testo) -> str:
 @dataclass(frozen=True)
 class Voce:
     codice: str
-    etichette: tuple                 # ((etichetta, occorrenza), …): la prima trovata vince
+    etichette: tuple                 # ((etichetta, occorrenza[, nota]), …): la prima trovata vince
     unita: str = "%"                 # "%" | "€" | "N."
     rif: str = "M-1"
     importo: Optional[str] = None    # codice del numero accanto (colonna dopo il valore)
     base: Optional[str] = None       # codice dello «originariamente scaduto» (recovery rate)
     prefisso: bool = False           # l'etichetta del file continua (es. «(emesse a Nov)»)
     nome: str = ""                   # etichetta leggibile nel portale
+    nota_resto: bool = False         # il seguito dell'etichetta (prefisso) è una nota da salvare
 
     @property
     def etichetta(self) -> str:
@@ -58,18 +70,26 @@ def _v(codice, etichetta, unita="%", rif="M-1", occ=1, alt=(), **k) -> Voce:
 
 _RR = "ORIGINARIAMENTE SCADUTO PER PIU DI 3 GIORNI"
 _SOLL2 = "% PAGAMENTO DOPO 2 SMS/EMAIL SOLLECITO BONARIO"
+SOLO_ATTIVI = "Solo clienti attivi"
 
 VOCI: list[Voce] = [
     # ---------------------------------------------------------------- Business
-    _v("CASH_RISK_60", "CASH AT RISK > 60 GG", "€", "data", nome="Cash at risk > 60 gg"),
+    # LifeGate: «CASH AT RISK > 60 GG (Attivi)» -> nota «Solo clienti attivi»
+    _v("CASH_RISK_60", "CASH AT RISK > 60 GG", "€", "data", prefisso=True, nota_resto=True,
+       nome="Cash at risk > 60 gg"),
     _v("SCADUTO_PCT", "% Scaduto totali / crediti commerciali totali", rif="storico",
+       alt=(("% Scaduto Attivi/ crediti commerciali Attivi", 1, SOLO_ATTIVI),),
        importo="SCADUTO_EUR", nome="Incidenza scaduto"),
     _v("SCADUTO_M1_PCT", "% Scaduto M-1/ crediti commerciali M-1", prefisso=True,
        importo="SCADUTO_M1_EUR", nome="Incidenza scaduto delle fatture emesse nel mese"),
+    # insoluto delle fatture del mese per modo di pagamento: la somma è SCADUTO_M1_EUR
+    _v("SCADUTO_M1_SDD_EUR", "SDD INSOLUTO", "€", nome="Insoluto delle fatture del mese · SDD"),
+    _v("SCADUTO_M1_PAGOPA_EUR", "PAGOPA", "€", prefisso=True,
+       nome="Insoluto delle fatture del mese · PagoPA e bollettini"),
     _v("SCADUTO_M2_PCT", "% Scaduto M-2/ crediti commerciali M-2", rif="M-2", prefisso=True,
        importo="SCADUTO_M2_EUR", nome="Incidenza scaduto delle fatture emesse il mese prima"),
-    _v("RR_PORT_PCT", "RECOVERY RATE (PORTFOLIO)", rif="storico", importo="RR_PORT_CASH",
-       base="RR_PORT_BASE", nome="Recovery rate portafoglio"),
+    _v("RR_TOT_PCT", "RECOVERY RATE (Attivi)", rif="storico", importo="RR_TOT_CASH", base="RR_TOT_BASE",
+       nome="Recovery rate attivi"),
     _v("RR_ATT_PCT", "RECOVERY RATE (Attivi) esclusi gli ultimi 2 mesi", rif="storico",
        importo="RR_ATT_CASH", base="RR_ATT_BASE", nome="Recovery rate attivi (esclusi ultimi 2 mesi)"),
     _v("RR_M1_PCT", "RECOVERY RATE M-1", importo="RR_M1_CASH", base="RR_M1_BASE",
@@ -84,56 +104,55 @@ VOCI: list[Voce] = [
        base="RR_M2_ATT_BASE", nome="Recovery rate del mese prima · attivi"),
     _v("RR_M2_CES_PCT", "RECOVERY RATE M-2 (Cessati)", rif="M-2", importo="RR_M2_CES_CASH",
        base="RR_M2_CES_BASE", nome="Recovery rate del mese prima · cessati"),
-    _v("CESSATI_REC_PCT", "% Recuperato su portafoglio cessati affidato", rif="storico",
-       nome="Recuperato sui cessati affidati"),
-    _v("CESSATI_REC_MESE_PCT", "% Recuperato nel mese su portafoglio cessati affidato",
-       nome="Recuperato nel mese sui cessati affidati"),
-    _v("AFFIDATO_EUR", "TOTALE DA PAGARE INIZIALE (solo sollecitabili)", "€", "storico",
-       nome="Affidato a recupero (solo sollecitabili)"),
-    _v("AFFIDATO_INC_M1_EUR", "INCASSO M-1", "€", nome="Incassato nel mese sui cessati affidati"),
-    _v("AFFIDATO_INC_EUR", "INCASSO TOTALE", "€", "storico", nome="Incassato sui cessati affidati"),
-    _v("PDR_DEFAULT_PCT", "PDR DEFAULT RATE", rif="data", nome="Piani di rientro in default"),
+    # recupero affidato a Sistema Cliente: dal 12/2026 importi, non più percentuali
+    _v("SC_REC_M1_EUR", "Incasso delle fatture insolute affidate a Sistema Cliente M - 1", "€",
+       alt=(("Recuperato nel mese su portafoglio cessati affidato", 1),),
+       nome="Recuperato da Sistema Cliente nel mese"),
+    _v("SC_REC_TOT_EUR", "Totale recuperato", "€", "storico", prefisso=True, nota_resto=True,
+       alt=(("Recuperato da inizio", 1),), nome="Recuperato da Sistema Cliente dall'inizio"),
+    # sotto l'etichetta: «Annullati 10 PDR su 102 nel periodo di novembre» -> PDR_ANNULLATI_N / PDR_N
+    _v("PDR_DEFAULT_PCT", "PDR DEFAULT RATE", nome="Piani di rientro in default"),
     # ---------------------------------------------------- Qualità base clienti
     _v("SDD_PCT", "PERCENTUALE CLIENTI CON SDD M -1", nome="Clienti con SDD"),
     _v("PEC_PCT", "PERCENTUALE CLIENTI CON INDIRIZZO PEC", rif="data", nome="Clienti con PEC"),
-    _v("PUNTUALITA_PCT", "% PUNTUALITA' DI PAGAMENTO M -1", nome="Puntualità di pagamento"),
+    _v("PUNTUALITA_PCT", "% PUNTUALITA' DI PAGAMENTO M -1", importo="PUNTUALITA_EUR",
+       nome="Puntualità di pagamento"),
     _v("KO_CREDITO_PCT", "% CONTRATTI KO CREDITO M -1", nome="Contratti KO credito"),
-    _v("SOSPENSIONI_PCT", "% SOSPENSIONI M", rif="M", nome="Sospensioni"),
-    _v("CESSAZIONI_PCT", "% CESSAZIONI AMMINISTRATIVE M", rif="M", nome="Cessazioni amministrative"),
-    _v("RIMBORSI_PCT", "% RIMBORSI M", rif="M", nome="Rimborsi"),
-    _v("PRESTAZIONI_PCT", "% PRESTAZIONI COMMERCIALI M", rif="M", nome="Prestazioni commerciali"),
+    # pratiche del mese / forniture attive (fino al 12/2026 erano del mese in corso)
+    _v("SOSPENSIONI_PCT", "% SOSPENSIONI M-1", nome="Sospensioni"),
+    _v("CESSAZIONI_PCT", "% CESSAZIONI AMMINISTRATIVE M-1", nome="Cessazioni amministrative"),
+    _v("RIMBORSI_PCT", "% RIMBORSI M-1", nome="Rimborsi"),
+    _v("PRESTAZIONI_PCT", "% PRESTAZIONI COMMERCIALI M-1", nome="Prestazioni commerciali"),
     # ------------------------------------------------------ Processo di incasso
     _v("SMS1_M1_PCT", "% PAGAMENTO DOPO 1 SMS (per importo) M -1", importo="SMS1_M1_EUR",
        nome="Pagamento dopo 1 SMS"),
     _v("SMS1_SDD_M1_PCT", "% PAGAMENTO DOPO 1 SMS (per importo) CONTANDO SDD M - 1",
        importo="SMS1_SDD_M1_EUR", nome="Pagamento dopo 1 SMS, contando gli SDD"),
     _v("SMS2_M1_PCT", f"{_SOLL2} M - 1", importo="SMS2_M1_EUR", nome="Pagamento dopo 2 solleciti"),
-    # nel file di prova l'etichetta «contando SDD» manca: è la SECONDA riga uguale
-    _v("SMS2_SDD_M1_PCT", f"{_SOLL2} CONTANDO SDD M - 1", alt=((f"{_SOLL2} M - 1", 2),),
-       importo="SMS2_SDD_M1_EUR", nome="Pagamento dopo 2 solleciti, contando gli SDD"),
     _v("SMS1_M2_PCT", "% PAGAMENTO DOPO 1 SMS (per importo) M -2", rif="M-2", importo="SMS1_M2_EUR",
        nome="Pagamento dopo 1 SMS · mese prima"),
     _v("SMS1_SDD_M2_PCT", "% PAGAMENTO DOPO 1 SMS (per importo) CONTANDO SDD M - 2", rif="M-2",
        importo="SMS1_SDD_M2_EUR", nome="Pagamento dopo 1 SMS, contando gli SDD · mese prima"),
     _v("SMS2_M2_PCT", f"{_SOLL2} M - 2", rif="M-2", importo="SMS2_M2_EUR",
        nome="Pagamento dopo 2 solleciti · mese prima"),
-    _v("SMS2_SDD_M2_PCT", f"{_SOLL2} CONTANDO SDD M - 2", rif="M-2", alt=((f"{_SOLL2} M - 2", 2),),
-       importo="SMS2_SDD_M2_EUR", nome="Pagamento dopo 2 solleciti, contando gli SDD · mese prima"),
     _v("SDD_RICARICATI_PCT", "% PAGAMENTO SDD RICARICATI POST FONDI INSUFFICIENTI",
        importo="SDD_RICARICATI_EUR", nome="SDD ricaricati dopo fondi insufficienti"),
-    _v("MESSA_MORA_PCT", "% PAGAMENTO DOPO MESSA IN MORA", rif="diffide",
+    _v("SDD_RICARICATO_EUR", "IMPORTO RICARICATO", "€", nome="SDD ricaricati · importo ricaricato"),
+    _v("MESSA_MORA_M1_PCT", "% PAGAMENTO DOPO MESSA IN MORA M - 1", importo="MESSA_MORA_M1_EUR",
        nome="Pagamento dopo messa in mora"),
-    _v("SOSPENSIONE_PAG_PCT", "% PAGAMENTO DOPO SMS DI SOSPENSIONE", rif="diffide",
+    _v("MESSA_MORA_M2_PCT", "% PAGAMENTO DOPO MESSA IN MORA M - 2", rif="M-2", importo="MESSA_MORA_M2_EUR",
+       nome="Pagamento dopo messa in mora · mese prima"),
+    _v("SOSPENSIONE_PAG_PCT", "% PAGAMENTO DOPO SMS DI SOSPENSIONE", importo="SOSPENSIONE_PAG_EUR",
        nome="Pagamento dopo la sospensione"),
-    _v("STRONG_KO_PCT", "% STRONG CALL KO", nome="Strong call con esito KO"),
-    _v("STRONG_PAG_EUR", "IMPORTO PAGATO POST STRONG CALL", "€", nome="Pagato dopo strong call"),
-    _v("STRONG_PAG_PCT", "% PAGAMENTO POST STRONG CALL", nome="Pagamento dopo strong call"),
-    _v("CLIENTI_PDR_N", "N CLIENTI CON PDR", "N.", nome="Clienti con piano di rientro"),
-    _v("STRONG_SENZA_PDR_EUR", "IMPORTO PAGATO POST STRONG CALL SENZA PDR", "€",
-       nome="Pagato dopo strong call senza piano di rientro"),
-    _v("STRONG_SENZA_PDR_PCT", "% PAGAMENTO POST STRONG CALL SENZA PDR",
-       nome="Pagamento dopo strong call senza piano di rientro"),
+    # strong call: «(Periodo osservato 24/11-02/12)» dopo l'etichetta -> nota del KPI
+    _v("STRONG_KO_PCT", "% STRONG CALL KO", prefisso=True, nota_resto=True, nome="Strong call con esito KO"),
+    _v("STRONG_PAG_EUR", "IMPORTO PAGATO POST STRONG CALL", "€", prefisso=True, nota_resto=True,
+       nome="Pagato dopo strong call"),
+    _v("STRONG_PAG_PCT", "% PAGAMENTO POST STRONG CALL", prefisso=True, nota_resto=True,
+       nome="Pagamento dopo strong call"),
 ]
+# riga di descrizione sotto «PDR DEFAULT RATE»: solo i due conteggi
+RE_PDR = re.compile(r"annullati\s+(\d+)\s+pdr\s+su\s+(\d+)", re.I)
 # «% Scaduto totali 2026/ crediti commerciali totali 2026 …»: una riga per anno,
 # l'anno cambia ogni gennaio -> codici SCADUTO_<anno>_PCT / _EUR
 RE_SCADUTO_ANNO = re.compile(r"^%SCADUTOTOTALI(20\d\d)CREDITICOMMERCIALITOTALI")
@@ -147,6 +166,8 @@ def _secondari() -> dict:
             out[v.importo] = Voce(v.importo, (), unita, v.rif, nome=f"{v.etichetta} · importo")
         if v.base:
             out[v.base] = Voce(v.base, (), "€", v.rif, nome=f"{v.etichetta} · scaduto di partenza")
+    out["PDR_ANNULLATI_N"] = Voce("PDR_ANNULLATI_N", (), "N.", nome="Piani di rientro annullati")
+    out["PDR_N"] = Voce("PDR_N", (), "N.", nome="Piani di rientro nel periodo")
     return out
 
 
@@ -186,56 +207,57 @@ TESSERE: list[Tessera] = [
             nota="Scaduto da più di 60 giorni", verifica="cash_risk"),
     Tessera("SCADUTO_PCT", "Business", "Incidenza scaduto", -1,
             (("Scaduto totale", "SCADUTO_EUR"), ("Fatture del mese", "SCADUTO_M1_PCT"),
+             ("Insoluto del mese · SDD", "SCADUTO_M1_SDD_EUR"),
+             ("Insoluto del mese · PagoPA e bollettini", "SCADUTO_M1_PAGOPA_EUR"),
              ("Fatture del mese prima", "SCADUTO_M2_PCT")), anni=True, verifica="scaduto"),
-    Tessera("RR_PORT_PCT", "Business", "Recovery rate portafoglio", 1,
-            (("Cash recuperato", "RR_PORT_CASH"), ("Attivi, esclusi ultimi 2 mesi", "RR_ATT_PCT"),
-             ("Nel mese", "RR_M1_PCT"), ("Nel mese prima", "RR_M2_PCT"))),
-    Tessera("CESSATI_REC_PCT", "Business", "Cessati affidati a recupero", 1,
-            (("Affidato (sollecitabile)", "AFFIDATO_EUR"), ("Incassato totale", "AFFIDATO_INC_EUR"),
-             ("Incassato nel mese", "AFFIDATO_INC_M1_EUR"), ("Recuperato nel mese", "CESSATI_REC_MESE_PCT")),
-            nota="Recuperato sul portafoglio affidato"),
+    Tessera("RR_TOT_PCT", "Business", "Recovery rate attivi", 1,
+            (("Cash recuperato", "RR_TOT_CASH"), ("Esclusi ultimi 2 mesi", "RR_ATT_PCT"),
+             ("Nel mese", "RR_M1_PCT"), ("Nel mese prima", "RR_M2_PCT")),
+            nota="Cash recuperato / (scaduto residuo + cash recuperato)", verifica="recovery_m1"),
+    Tessera("SC_REC_M1_EUR", "Business", "Recupero affidato a Sistema Cliente", 1,
+            (("Recuperato dall'inizio", "SC_REC_TOT_EUR"),),
+            nota="Incassato nel mese sulle fatture insolute affidate"),
     Tessera("PDR_DEFAULT_PCT", "Business", "Piani di rientro in default", -1,
-            (("Clienti con piano di rientro", "CLIENTI_PDR_N"),)),
+            (("Piani annullati", "PDR_ANNULLATI_N"), ("Piani nel periodo", "PDR_N"))),
     Tessera("SDD_PCT", "Qualità base clienti", "Clienti con SDD", 1),
     Tessera("PUNTUALITA_PCT", "Qualità base clienti", "Puntualità di pagamento", 1,
+            (("Importo pagato", "PUNTUALITA_EUR"),),
             nota="Fatture pagate entro scadenza / fatture in scadenza"),
     Tessera("KO_CREDITO_PCT", "Qualità base clienti", "Contratti KO credito", -1),
     Tessera("PEC_PCT", "Qualità base clienti", "Clienti con PEC", 1),
-    Tessera("SOSPENSIONI_PCT", "Qualità base clienti", "Eventi del mese in corso", -1,
+    Tessera("SOSPENSIONI_PCT", "Qualità base clienti", "Eventi del mese", -1,
             (("Cessazioni amministrative", "CESSAZIONI_PCT"), ("Rimborsi", "RIMBORSI_PCT"),
-             ("Prestazioni commerciali", "PRESTAZIONI_PCT")), nota="Sospensioni", verifica="eventi"),
+             ("Prestazioni commerciali", "PRESTAZIONI_PCT")),
+            nota="Sospensioni: pratiche del mese / forniture attive", verifica="eventi"),
     Tessera("SMS1_M1_PCT", "Processo di incasso", "Pagamento dopo 1 SMS", 1,
             (("Importo incassato", "SMS1_M1_EUR"), ("Contando gli SDD", "SMS1_SDD_M1_PCT"),
              ("Mese prima", "SMS1_M2_PCT"), ("Mese prima, contando gli SDD", "SMS1_SDD_M2_PCT"))),
     Tessera("SMS2_M1_PCT", "Processo di incasso", "Pagamento dopo 2 solleciti", 1,
-            (("Importo incassato", "SMS2_M1_EUR"), ("Contando gli SDD", "SMS2_SDD_M1_PCT"),
-             ("Mese prima", "SMS2_M2_PCT"), ("Mese prima, contando gli SDD", "SMS2_SDD_M2_PCT")),
-            verifica="solleciti"),
+            (("Importo incassato", "SMS2_M1_EUR"), ("Mese prima", "SMS2_M2_PCT"))),
     Tessera("SDD_RICARICATI_PCT", "Processo di incasso", "SDD ricaricati dopo fondi insufficienti", 1,
-            (("Importo incassato", "SDD_RICARICATI_EUR"),)),
-    Tessera("MESSA_MORA_PCT", "Processo di incasso", "Pagamento dopo messa in mora", 1,
-            (("Dopo la sospensione", "SOSPENSIONE_PAG_PCT"),), verifica="diffide"),
+            (("Importo incassato", "SDD_RICARICATI_EUR"), ("Importo ricaricato", "SDD_RICARICATO_EUR"))),
+    Tessera("MESSA_MORA_M1_PCT", "Processo di incasso", "Pagamento dopo messa in mora", 1,
+            (("Importo incassato", "MESSA_MORA_M1_EUR"), ("Mese prima", "MESSA_MORA_M2_PCT"),
+             ("Dopo l'SMS di sospensione", "SOSPENSIONE_PAG_PCT")), verifica="diffide"),
     Tessera("STRONG_PAG_PCT", "Processo di incasso", "Pagamento dopo strong call", 1,
-            (("Importo pagato", "STRONG_PAG_EUR"), ("Esito KO", "STRONG_KO_PCT"),
-             ("Senza piano di rientro", "STRONG_SENZA_PDR_PCT"),
-             ("Pagato senza piano di rientro", "STRONG_SENZA_PDR_EUR"))),
+            (("Importo pagato", "STRONG_PAG_EUR"), ("Esito KO", "STRONG_KO_PCT"))),
 ]
 PER_TESSERA = {t.codice: t for t in TESSERE}
 
-# Confronto tra società: solo percentuali (gli importi dipendono dalla dimensione)
+# Confronto tra società: soprattutto percentuali (gli importi dipendono dalla dimensione)
 CONFRONTO: list[tuple[str, str, int]] = [
     ("SCADUTO_PCT", "Incidenza scaduto", -1),
     ("SCADUTO_M1_PCT", "Incidenza scaduto delle fatture del mese", -1),
     ("CASH_RISK_60", "Cash at risk > 60 gg", -1),
-    ("RR_PORT_PCT", "Recovery rate portafoglio", 1),
+    ("RR_TOT_PCT", "Recovery rate attivi", 1),
     ("PUNTUALITA_PCT", "Puntualità di pagamento", 1),
     ("SDD_PCT", "Clienti con SDD", 1),
-    ("MESSA_MORA_PCT", "Pagamento dopo messa in mora", 1),
+    ("MESSA_MORA_M1_PCT", "Pagamento dopo messa in mora", 1),
     ("PDR_DEFAULT_PCT", "Piani di rientro in default", -1),
 ]
 
 # Recovery rate: righe della tabella della pagina Recupero
-RECOVERY = [("Portafoglio", "RR_PORT"), ("Attivi, esclusi ultimi 2 mesi", "RR_ATT"),
+RECOVERY = [("Attivi", "RR_TOT"), ("Attivi, esclusi ultimi 2 mesi", "RR_ATT"),
             ("Mese", "RR_M1"), ("Mese · attivi", "RR_M1_ATT"), ("Mese · cessati", "RR_M1_CES"),
             ("Mese prima", "RR_M2"), ("Mese prima · attivi", "RR_M2_ATT"),
             ("Mese prima · cessati", "RR_M2_CES")]
@@ -283,7 +305,7 @@ def _con_obiettivo() -> list[tuple[str, str]]:
         for _, codice in t.righe:
             if voce(codice).unita == "%":
                 aggiungi(t.famiglia, codice)
-        if t.codice == "RR_PORT_PCT":
+        if t.codice == "RR_TOT_PCT":
             for _, pref in RECOVERY:
                 aggiungi(t.famiglia, f"{pref}_PCT")
     return out

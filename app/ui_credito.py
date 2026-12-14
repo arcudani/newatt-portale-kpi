@@ -142,19 +142,26 @@ def _pannello(chiave: str, titolo: str, sotto: str = ""):
 
 def modello(t: cc.Tessera, valori: dict, precedente: dict, serie: list, anno: int, mese: int,
             data_rif=None, periodo: str = "", verifiche: Optional[dict] = None,
-            obiettivi: Optional[dict] = None) -> dict:
+            obiettivi: Optional[dict] = None, testi: Optional[dict] = None) -> dict:
     """Riquadro (vm per branding.riquadro_kpi) di una tessera del credito.
     obiettivi = {codice: (direzione, obiettivo, soglia)} della società per
-    l'anno del report: stato del riquadro e frecce sulle righe di dettaglio."""
+    l'anno del report: stato del riquadro e frecce sulle righe di dettaglio.
+    testi = note delle etichette del file (es. «Solo clienti attivi»,
+    «Periodo osservato 24/11-02/12»), aggiunte alle note del riquadro."""
     v = cc.voce(t.codice)
     valore = valori.get(t.codice)
+    testi = testi or {}
     vm = {"nome": t.nome, "definizione": v.etichette[0][0] if v.etichette else "", "owner": "",
           "note": [t.nota] if t.nota else [], "codice": f"Credito · {v.rif}", "split": {},
           "rif": cc.testo_rif(v.rif, anno, mese, data_rif, periodo), "valore": None, "unita": "",
           "split_segno": {}, "split_delta": {}}
+    if testi.get(t.codice):
+        vm["note"].append(testi[t.codice])
     mese_prima = cc.MESI_IT[cc.sposta(anno, mese, -1)[1] - 1]
     for etichetta, codice in t.righe:
         x = valori.get(codice)
+        if x is not None and testi.get(codice) and testi[codice] != testi.get(t.codice):
+            vm["note"].append(f"{etichetta}: {testi[codice]}")
         if x is not None:
             vm["split"][etichetta] = _t(x, cc.voce(codice).unita)
             segno = _segno(x, obiettivi, codice, anno)
@@ -234,7 +241,7 @@ def pagina_panoramica(societa: str) -> None:
             serie = [mappe.get(x, {}).get(t.codice) for x in mesi_fino]
             voci.append((f"cr_{societa}_{t.codice}",
                          modello(t, valori, precedente, serie, anno, mese, data_rif, periodo, verifiche,
-                                 obiettivi), None))
+                                 obiettivi, testi), None))
         ui_kpi._fascia(f"cr_{societa}_{i}", famiglia, i, voci)
     _aging(det, anno, mese, f"pan_{societa}")
     st.caption("KPI del foglio DASHBOARD dell'Excel «KPI CREDITO». Il report di un mese è l'ultimo mese "
@@ -292,10 +299,14 @@ def _aging(det: pd.DataFrame, anno: int, mese: int, chiave: str) -> None:
 # =============================================================================
 
 def _unita_diffide(nome: str, colonna: str) -> str:
+    """Colonne uniformate da credito_import._colonna_diffide: nella colonna
+    Valore stanno sia importi (da pagare, recuperato…) sia conteggi."""
     c, n = cc.norm(colonna), cc.norm(nome)
     if c.startswith("PERCENTUALE"):
         return "%"
-    if c.startswith("VALORE") and any(p in n for p in ("PAGAR", "PAGATO", "RECUPER", "IMPORTO")):
+    if c.startswith("IMPORTO"):
+        return "€"
+    if c.startswith("VALORE") and any(p in n for p in ("PAGAR", "PAGATO", "RECUPER", "IMPORTO", "DIFFIDATO")):
         return "€"
     return "N."
 
@@ -680,7 +691,8 @@ def _anteprima(imp: ci.CreditoImportato, nome_file: str, utente: str, perimetro:
                 v = cc.voce(codice)
                 righe.append({"Famiglia": t.famiglia, "Indicatore": v.etichetta if codice != t.codice else etichetta,
                               "Valore": _t(imp.valori.get(codice), v.unita),
-                              "Rif.": cc.testo_rif(v.rif, anno, mese, imp.data_rif, imp.periodo_diffide)})
+                              "Rif.": cc.testo_rif(v.rif, anno, mese, imp.data_rif, imp.periodo_diffide),
+                              "Nota del file": imp.testi.get(codice, "")})
         conta = {f: sum(1 for d in imp.dettaglio if d["foglio"] == f) for f in (ci.F_DIFFIDE, ci.F_AGENZIE, ci.F_AGING)}
         st.caption(f"{imp.n_valori} valori dal DASHBOARD · titolo «{imp.titolo or '—'}» · dati al "
                    f"{imp.data_rif:%d/%m/%Y} · dettaglio: {conta[ci.F_DIFFIDE]} dati di diffide, "

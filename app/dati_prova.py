@@ -114,21 +114,35 @@ def valori_credito_prova() -> dict:
     v["SCADUTO_2025_PCT"], v["SCADUTO_2025_EUR"] = 0.08, 40_000.0
     v["SCADUTO_2026_PCT"], v["SCADUTO_2026_EUR"] = 0.06, 60_000.0
     v["SCADUTO_EUR"] = 100_000.0                                      # = somma per anno = agenzie
+    v["SCADUTO_M1_SDD_EUR"], v["SCADUTO_M1_PAGOPA_EUR"] = 1_500.0, v["SCADUTO_M1_EUR"] - 1_500.0
     v["CASH_RISK_60"] = 12_000.0                                      # = Aging > 60 gg
-    v["MESSA_MORA_PCT"], v["SOSPENSIONE_PAG_PCT"] = 0.35, 0.3         # = Diffide e sospensioni
+    v["MESSA_MORA_M1_PCT"], v["MESSA_MORA_M2_PCT"] = 0.35, 0.33       # = Diffide e sospensioni
+    v["SOSPENSIONE_PAG_PCT"] = 0.3
+    v["PDR_ANNULLATI_N"], v["PDR_N"] = 3.0, 40.0                      # riga «Annullati 3 PDR su 40»
     return v
 
 
+# seguito dell'etichetta nel file (voci a prefisso)
+_SEGUITO = {"CASH_RISK_60": " (Attivi)", "SC_REC_TOT_EUR": " da luglio 2025 a novembre 2026",
+            "SCADUTO_M1_PAGOPA_EUR": "/Bollettini"}
+# voci con il valore a destra dell'etichetta (come nel file vero)
+_A_DESTRA = {"SCADUTO_M1_SDD_EUR", "SCADUTO_M1_PAGOPA_EUR", "SDD_RICARICATO_EUR", "SC_REC_TOT_EUR",
+             "SC_REC_M1_EUR"}
+NOTA_FINTA = "Cliente Finto Srl ha chiesto la rateizzazione"     # colonna NOTE: non va mai letta
+
+
 def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] = None,
-                     togli: tuple = (), doppie: bool = False, aging: str = "Aging 02.12",
-                     data_file=None, agenzie: bool = True) -> bytes:
-    """Excel «KPI CREDITO» fittizio con la grammatica del file vero:
-    DASHBOARD (etichetta, sotto valore e importo, sotto ancora lo
-    «originariamente scaduto» dei recovery rate), DIFFIDE E SOSPENSIONI,
-    PERFORMANCE AGENZIE a blocchi affiancati, Aging per cliente e il foglio
-    INSOLUTO SU PORTAFOGLIO (che non va mai letto). togli = voci senza
-    etichetta; doppie = le righe «contando SDD» dei 2 solleciti con
-    l'etichetta semplice ripetuta (come nel file di prova)."""
+                     togli: tuple = (), aging: str = "Aging 02.12", data_file=None, agenzie: bool = True,
+                     diffide: str = "mesi", testa_agenzie: str = "AGENZIE",
+                     colonna_60: str = "Scaduto da più di 60 gg") -> bytes:
+    """Excel «KPI CREDITO» fittizio con la grammatica del file vero (formato
+    dell'11/12/2026): DASHBOARD (etichetta, riga di descrizione, riga
+    «Percentuale / Importo», poi valore e importo, sotto lo «originariamente
+    scaduto» dei recovery rate; colonna NOTE con il nome di un cliente),
+    DIFFIDE E SOSPENSIONI (diffide="mesi": blocchi per mese come Gazel;
+    "periodo": blocco unico con il periodo come LifeGate), PERFORMANCE
+    AGENZIE a blocchi affiancati, Aging per cliente e il foglio INSOLUTO SU
+    PORTAFOGLIO (che non va mai letto). togli = voci senza etichetta."""
     from datetime import date
 
     import openpyxl
@@ -140,19 +154,30 @@ def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] =
     ws.title = "DASHBOARD"
     ws["A1"] = titolo
     ws["A2"] = data_file or date(2026, 12, 2)
+    ws["C3"] = "NOTE"
     r = 4
     for x in cc.VOCI:
         if x.codice in togli:
             continue
-        etichetta = x.etichette[1][0] if doppie and len(x.etichette) > 1 else x.etichette[0][0]
-        ws.cell(r, 1, etichetta + (" (emesse a Nov)" if x.prefisso else ""))
-        ws.cell(r + 1, 1, v.get(x.codice))
+        seguito = _SEGUITO.get(x.codice, (" (Periodo osservato 24/11-02/12)" if x.nota_resto else
+                                          " (emesse a Nov)") if x.prefisso else "")
+        ws.cell(r, 1, x.etichette[0][0] + seguito)
+        if x.codice in _A_DESTRA:
+            ws.cell(r, 2, v.get(x.codice))
+            r += 2
+            continue
+        ws.cell(r + 1, 1, f"Annullati {v['PDR_ANNULLATI_N']:.0f} PDR su {v['PDR_N']:.0f} nel periodo di "
+                          "novembre" if x.codice == "PDR_DEFAULT_PCT" else "Descrizione dell'indicatore")
+        ws.cell(r + 2, 1, "Percentuale")
+        ws.cell(r + 3, 1, v.get(x.codice))
+        ws.cell(r + 3, 3, NOTA_FINTA)
         if x.importo:
-            ws.cell(r + 1, 2, v.get(x.importo))
+            ws.cell(r + 2, 2, "Importo")
+            ws.cell(r + 3, 2, v.get(x.importo))
         if x.base:
-            ws.cell(r + 2, 1, cc._RR)
-            ws.cell(r + 2, 2, v.get(x.base))
-        r += 4
+            ws.cell(r + 4, 1, cc._RR)
+            ws.cell(r + 4, 2, v.get(x.base))
+        r += 6
     for anno in (2025, 2026):
         ws.cell(r, 1, f"% Scaduto totali {anno}/ crediti commerciali totali {anno}")
         ws.cell(r + 1, 1, v[f"SCADUTO_{anno}_PCT"])
@@ -160,18 +185,36 @@ def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] =
         r += 4
 
     d = wb.create_sheet("DIFFIDE E SOSPENSIONI")
-    for riga in (["Periodo di riferimento 1-10 a 1-12"],
+    if diffide == "mesi":
+        righe = (["Recupero crediti – diffide e sospensioni"], [],
+                 ["DIFFIDE OTTOBRE", "Ottobre – Valore"],
+                 ["Diffide inviate (con data invio)", 250],
+                 ["Totale diffidato (da pagare alla data invio)", 80_000],
+                 ["Recuperato entro 15 giorni dall'invio", 20_000, v["MESSA_MORA_M2_PCT"]], [],
+                 ["DIFFIDE NOVEMBRE"],
+                 ["Diffide inviate (con data invio)", 300],
+                 ["Totale diffidato (da pagare alla data invio)", 90_000],
+                 ["Recuperato entro 15 giorni dall'invio", 21_000, v["MESSA_MORA_M1_PCT"]], [],
+                 ["SOSPENSIONI Novembre", "Totale – Valore", None, "Totale – %"],
+                 ["PDP distinti", 40],
+                 ["Recuperato senza limiti di tempo", 6_000, v["SOSPENSIONE_PAG_PCT"]], [],
+                 ["Piani di rientro Novembre", "Importo", "Numero"],
+                 ["Rate del mese – totale importo", 9_000, 30],
+                 ["Rate del mese – pagato", 6_000, None, 0.6667])
+    else:
+        righe = (["Periodo di riferimento 1-11 a 1-12"],
                  ["Diffide", "Valore", "Numero", "Percentuale"],
                  ["Diffide inviate (con data invio)", 300],
-                 ["Recuperato entro 15 giorni dall'invio", 21_000, 90, v["MESSA_MORA_PCT"]],
-                 ["Sospensioni (SM1)", "Valore", "Numero", "Percentuale"],
+                 ["Recuperato entro 15 giorni dall'invio", 21_000, 90, v["MESSA_MORA_M1_PCT"]],
+                 ["Sospensioni (SM1)"],
                  ["POD/PDR sospesi", 40],
-                 ["Pagato dopo la sospensione", 6_000, 20, v["SOSPENSIONE_PAG_PCT"]]):
+                 ["Pagato dopo la sospensione", 6_000, 20, v["SOSPENSIONE_PAG_PCT"]])
+    for riga in righe:
         d.append(riga)
 
     if agenzie:
         a = wb.create_sheet("PERFORMANCE AGENZIE")
-        intest = ["AGENZIE", "INSOLUTO PER AGENZIA", "% INSOLUTO", "FATTURATO PER AGENZIA",
+        intest = [testa_agenzie, "INSOLUTO PER AGENZIA", "% INSOLUTO", "FATTURATO PER AGENZIA",
                   "% INSOLUTO SU FATTURATO", "AGENTI", "INSOLUTO PER AGENTE", "% INSOLUTO",
                   "FATTURATO PER AGENTE", "% INSOLUTO SU FATTURATO"]
         a.cell(1, 12, "M-2")
@@ -189,8 +232,7 @@ def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] =
     g = wb.create_sheet(aging)
     fasce = ["30 gg", "30-60 gg", "60-90 gg", "90-120 gg", "120-365 gg", "oltre 365 gg"]
     g.append(["TOTALI", None, None, *[None] * 6, None, v["CASH_RISK_60"]])
-    g.append(["Codice cliente", "Ragione sociale", "Piano di rientro", *fasce, "Scaduto Attuale",
-              "Scaduto da più di 60 gg"])
+    g.append(["Codice cliente", "Ragione sociale", "Piano di rientro", *fasce, "Scaduto Attuale", colonna_60])
     clienti = [("C001", "Cliente Finto Uno", "SI", 1_000, 500, 4_000, 0, 0, 0),
                ("C002", "Cliente Finto Due", None, 2_000, 0, 0, 3_000, 2_000, 3_000)]
     for cod, nome, piano, *f in clienti:

@@ -41,23 +41,88 @@ def test_lettura():
     assert not imp.mancanti and not imp.avvisi, imp.avvisi
     for k, v in attesi.items():
         assert imp.valori.get(k) == v, (k, imp.valori.get(k), v)
-    assert imp.periodo_diffide == "Periodo di riferimento 1-10 a 1-12"
+    assert imp.periodo_diffide == ""                        # formato per mese: nessuna riga «Periodo…»
     v = ci.verifiche(imp.valori, imp.dettaglio, imp.testi)
     assert v == {"cash_risk": ("ok", "quadra con l'Aging"), "scaduto": ("ok", "quadra con le agenzie"),
                  "diffide": ("ok", "quadra con Diffide e sospensioni")}, v
     blocchi = {d["blocco"] for d in imp.dettaglio if d["foglio"] == ci.F_AGENZIE}
     assert blocchi == {"Storico", "Periodo 2"}, blocchi
-    righe = dict((k, (val, t)) for k, val, t in ci.righe_valori(imp))
-    assert righe["PERIODO_DIFFIDE"] == (None, imp.periodo_diffide)
-    print("OK - lettura: KPI per etichetta (valore, importo, scaduto di partenza), mese del report = M-1, "
-          "dettaglio a blocchi, controlli che quadrano")
+    # note delle etichette: il seguito nel file, «(Attivi)» -> «Solo clienti attivi»
+    assert imp.testi == {"CASH_RISK_60": cc.SOLO_ATTIVI, "SC_REC_TOT_EUR": "da luglio 2025 a novembre 2026",
+                         "STRONG_KO_PCT": "Periodo osservato 24/11-02/12",
+                         "STRONG_PAG_EUR": "Periodo osservato 24/11-02/12",
+                         "STRONG_PAG_PCT": "Periodo osservato 24/11-02/12"}, imp.testi
+    # una riga per codice (chiave primaria): valore e nota insieme
+    righe = ci.righe_valori(imp)
+    assert len({k for k, _, _ in righe}) == len(righe)
+    assert dict((k, (val, t)) for k, val, t in righe)["CASH_RISK_60"] == (12_000.0, cc.SOLO_ATTIVI)
+    print("OK - lettura: KPI per etichetta (valore, importo, scaduto di partenza) anche sotto righe di "
+          "descrizione, note delle etichette, mese del report = M-1, dettaglio a blocchi, controlli che quadrano")
+
+
+def test_diffide_formati():
+    """Due formati del foglio DIFFIDE E SOSPENSIONI (file dell'11/12/2026):
+    Gazel a blocchi per mese senza intestazione delle percentuali, LifeGate
+    con un blocco unico e il periodo. Le colonne escono con nomi uniformi."""
+    att = dp.valori_credito_prova()
+    mesi = _imp()
+    d = [x for x in mesi.dettaglio if x["foglio"] == ci.F_DIFFIDE]
+    assert ci._blocchi(d, ci.F_DIFFIDE, "DIFFIDE") == ["DIFFIDE OTTOBRE", "DIFFIDE NOVEMBRE"]
+    assert {x["colonna"] for x in d} == {"Valore", "Importo", "Numero", "Percentuale"}, {x["colonna"] for x in d}
+    entro = {x["blocco"]: x["valore"] for x in d if x["nome"].startswith("Recuperato entro")
+             and x["colonna"] == "Percentuale"}
+    assert entro == {"DIFFIDE OTTOBRE": att["MESSA_MORA_M2_PCT"], "DIFFIDE NOVEMBRE": att["MESSA_MORA_M1_PCT"]}
+    assert ui_credito._unita_diffide("Totale diffidato (da pagare alla data invio)", "Valore") == "€"
+    assert ui_credito._unita_diffide("Diffide inviate (con data invio)", "Valore") == "N."
+    assert ui_credito._unita_diffide("Rate del mese – totale importo", "Importo") == "€"
+    periodo = _imp(diffide="periodo")
+    assert periodo.periodo_diffide == "Periodo di riferimento 1-11 a 1-12"
+    assert ci.verifiche(periodo.valori, periodo.dettaglio, periodo.testi)["diffide"][0] == "ok"
+    # messa in mora del mese prima che non quadra con il blocco di ottobre
+    ver = ci.verifiche(dict(mesi.valori, MESSA_MORA_M2_PCT=0.5), mesi.dettaglio)
+    assert ver["diffide"][0] == "ko" and "50,0%" in ver["diffide"][1], ver["diffide"]
+    print("OK - diffide: blocchi per mese (M-1 e M-2) e blocco unico con periodo, colonne uniformi, "
+          "messa in mora verificata su entrambi i mesi")
+
+
+def test_varianti_lifegate():
+    """LifeGate: scaduto dei soli attivi (niente confronto con le agenzie, che
+    sono di tutti i clienti), intestazione AGENZIA, colonna «cash at risk»."""
+    import openpyxl
+    att = dp.valori_credito_prova()
+    wb = openpyxl.load_workbook(io.BytesIO(dp.workbook_credito(testa_agenzie="AGENZIA",
+                                                               colonna_60="cash at risk")))
+    ws = wb["DASHBOARD"]
+    for riga in ws.iter_rows():
+        for c in riga:
+            if c.value == "% Scaduto totali / crediti commerciali totali":
+                c.value = "% Scaduto Attivi/ crediti commerciali Attivi"
+    buf = io.BytesIO()
+    wb.save(buf)
+    imp = ci.leggi(buf.getvalue(), "11.12.2026_KPI CREDITO_Lifegate.xlsx")
+    assert imp.valori["SCADUTO_PCT"] == att["SCADUTO_PCT"] and imp.testi["SCADUTO_PCT"] == cc.SOLO_ATTIVI
+    assert not imp.mancanti and not imp.avvisi, imp.avvisi
+    ver = ci.verifiche(imp.valori, imp.dettaglio, imp.testi)
+    assert "scaduto" not in ver or "somma per anno" in ver["scaduto"][1]
+    assert ver["cash_risk"] == ("ok", "quadra con l'Aging")
+    assert {x["blocco"] for x in imp.dettaglio if x["foglio"] == ci.F_AGENZIE} == {"Storico", "Periodo 2"}
+    t = cc.PER_TESSERA["SCADUTO_PCT"]
+    assert cc.SOLO_ATTIVI in ui_credito.modello(t, imp.valori, {}, [], 2026, 11, testi=imp.testi)["note"]
+    # insoluto del mese: SDD + PagoPA deve fare il totale
+    v = dict(att, SCADUTO_M1_SDD_EUR=1.0)
+    assert ci.verifiche(_imp(valori=v).valori, [])["scaduto_mese"][0] == "ko"
+    print("OK - varianti LifeGate: scaduto dei soli attivi con nota, AGENZIA, cash at risk; "
+          "insoluto del mese = SDD + PagoPA")
 
 
 def test_riservatezza():
     imp = _imp()
     tutto = repr(imp.__dict__)
-    for vietato in ("Cliente Finto", "C001", "C002", "XXXFNT", "NON LEGGERE", "999"):
+    for vietato in ("Cliente Finto", "C001", "C002", "XXXFNT", "NON LEGGERE", "999", "rateizzazione"):
         assert vietato not in tutto, vietato
+    assert "rateizzazione" in dp.NOTA_FINTA, "la colonna NOTE del DASHBOARD non si legge"
+    assert "Annullati" not in tutto, "della riga «Annullati N PDR su M» solo i due conteggi"
+    assert (imp.valori["PDR_ANNULLATI_N"], imp.valori["PDR_N"]) == (3.0, 40.0)
     aging = [d for d in imp.dettaglio if d["foglio"] == ci.F_AGING]
     assert {d["nome"] for d in aging} == {"Totale"}, "dall'Aging solo totali"
     tot = {d["colonna"]: d["valore"] for d in aging}
@@ -87,19 +152,19 @@ def test_file_anomali():
     imp = _imp(togli=("PEC_PCT",))
     assert imp.mancanti == ["PEC_PCT"] and imp.valori["PEC_PCT"] is None
     assert any("PERCENTUALE CLIENTI CON INDIRIZZO PEC" in a for a in imp.avvisi)
-    # etichette doppie (come nel file di prova): seconda riga = «contando gli SDD», con avviso
-    imp = _imp(doppie=True)
-    att = dp.valori_credito_prova()
-    assert imp.valori["SMS2_SDD_M1_PCT"] == att["SMS2_SDD_M1_PCT"]
-    assert imp.valori["SMS2_M1_PCT"] == att["SMS2_M1_PCT"]
-    assert sum("compare due volte" in a for a in imp.avvisi) == 2 and imp.testi.get(ci.NOTA_SOLLECITI)
-    assert ci.verifiche(imp.valori, imp.dettaglio, imp.testi)["solleciti"][0] == "ko"
+    # etichetta presente ma cella vuota (LifeGate 11/12/2026): non è «mancante», ma va detto
+    imp = _imp(valori=dict(dp.valori_credito_prova(), SDD_PCT=None))
+    assert not imp.mancanti and imp.valori["SDD_PCT"] is None
+    assert any("1 indicatori hanno l'etichetta ma nessun numero" in a and "SDD M -1" in a for a in imp.avvisi)
+    # un'etichetta più lunga di un'altra voce non va presa dalla voce a prefisso
+    assert ci._etichette_lunghe(cc.norm("RECOVERY RATE (Attivi)")) == \
+        [cc.norm("RECOVERY RATE (Attivi) esclusi gli ultimi 2 mesi")]
     imp = _imp(agenzie=False)
     assert "Manca il foglio PERFORMANCE AGENZIE." in imp.avvisi
     # società fuori dal titolo: la sceglie chi carica
     assert _imp(titolo="KPI CREDITO").societa is None
-    print("OK - file anomali: KPI direzionali e file sbagliati rifiutati, voci mancanti ed etichette "
-          "doppie segnalate, società da scegliere se manca nel titolo")
+    print("OK - file anomali: KPI direzionali e file sbagliati rifiutati, voci mancanti segnalate, "
+          "società da scegliere se manca nel titolo")
 
 
 def test_file_grandi():
@@ -342,13 +407,13 @@ def test_obiettivi_logica():
         assert cc.direzione(c) == d, c
     # il «mese prima» usa l'obiettivo del mese
     ob = {"RR_M1_PCT": alto}
-    assert cc.obiettivo_di(ob, "RR_M2_PCT") == alto and cc.obiettivo_di(ob, "RR_PORT_PCT") is None
+    assert cc.obiettivo_di(ob, "RR_M2_PCT") == alto and cc.obiettivo_di(ob, "RR_TOT_PCT") is None
     assert cc.obiettivo_di({}, "RR_M1_PCT") is None and cc.obiettivo_di(None, "RR_M1_PCT") is None
     # riquadro: stato dal semaforo, freccia sull'obiettivo e sulle righe di dettaglio
     imp = _imp()
-    t = cc.PER_TESSERA["RR_PORT_PCT"]
-    v = imp.valori["RR_PORT_PCT"]
-    obiettivi = {"RR_PORT_PCT": (1, v + 0.05, v - 0.01), "RR_M1_PCT": (1, 0.0, None)}
+    t = cc.PER_TESSERA["RR_TOT_PCT"]
+    v = imp.valori["RR_TOT_PCT"]
+    obiettivi = {"RR_TOT_PCT": (1, v + 0.05, v - 0.01), "RR_M1_PCT": (1, 0.0, None)}
     vm = ui_credito.modello(t, imp.valori, {}, [], 2026, 11, obiettivi=obiettivi)
     assert vm["stato"] == "warn" and vm["obiettivo"][:2] == ("warn", "▼") and "label_stato" not in vm
     assert vm["obiettivo"][2].startswith("Obiettivo 2026: ≥ ") and "attenzione sotto" in vm["obiettivo"][2]
@@ -593,7 +658,7 @@ def test_pagine():
 def test_frecce_nelle_pagine():
     att = dp.valori_credito_prova()
     obiettivi = {"SCADUTO_PCT": (-1, att["SCADUTO_PCT"] - 0.01, None),          # sopra: rosso
-                 "RR_PORT_PCT": (1, att["RR_PORT_PCT"] - 0.01, None),           # sopra: verde
+                 "RR_TOT_PCT": (1, att["RR_TOT_PCT"] - 0.01, None),           # sopra: verde
                  "RR_M1_PCT": (1, att["RR_M1_PCT"] + 0.02, att["RR_M1_PCT"] - 0.01)}    # giallo
     # senza obiettivi: nessuna freccia, la tabella recovery senza colonne vuote
     at = _pagina("moduli/credito_gruppo.py")
@@ -612,7 +677,7 @@ def test_frecce_nelle_pagine():
     tab = at.dataframe[0].value
     tab = tab.data if hasattr(tab, "data") else tab
     esiti = dict(zip(tab["Perimetro"], tab["Rispetto all'obiettivo"]))
-    assert esiti["Portafoglio"].startswith("▲ +1,0 pp") and esiti["Portafoglio"].endswith("in target")
+    assert esiti["Attivi"].startswith("▲ +1,0 pp") and esiti["Attivi"].endswith("in target")
     assert esiti["Mese"].startswith("▼ -2,0 pp") and esiti["Mese"].endswith("da attenzionare")
     assert esiti["Mese prima"] != "—", "il mese prima usa l'obiettivo del mese"
     assert esiti["Attivi, esclusi ultimi 2 mesi"] == "—"
@@ -626,6 +691,8 @@ def test_frecce_nelle_pagine():
 
 if __name__ == "__main__":
     test_lettura()
+    test_diffide_formati()
+    test_varianti_lifegate()
     test_riservatezza()
     test_file_anomali()
     test_file_grandi()
