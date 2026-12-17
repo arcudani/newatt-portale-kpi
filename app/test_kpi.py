@@ -76,7 +76,7 @@ def test_errori_per_chi_carica():
     imp = ki.leggi_dashboard(dp.workbook_kpi(togli=("PFN",), errori={"CTS": "#DIV/0!"},
                                              vuoti=("SDD",), titolo="Report ottobre"), "x.xlsx")
     testo = " ".join(imp.avvisi)
-    assert imp.valori["PFN"] is None and "PFN M -1" in testo
+    assert imp.valori["PFN"] is None and "PFN M" in testo
     assert imp.valori["CTS"] is None and "#DIV/0!" in testo
     assert imp.valori["SDD"] is None and "senza valore numerico" in testo
     assert imp.societa is None and "scegli tu società e mese" in testo

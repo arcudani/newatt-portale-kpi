@@ -44,9 +44,15 @@ class Misura:
 MISURE: list[Misura] = [
     # ---------------- Livello I · Finanziario ----------------
     Misura("EBITDA", "EBITDA M -1", "M-1", "€", "flusso"),
-    Misura("PFN", "PFN M -1", "M-1", "€", "stock"),
-    Misura("LIQUIDITA", "DISPONIBILITA' LIQUIDE M -1", "M-1", "€", "stock"),
-    Misura("DEBITI_NEWATT", "DEBITI VERSO NEWATT M-1", "M-1", "€", "stock"),
+    # Dal foglio di dicembre 2026 queste tre voci si chiamano «M» e non piu' «M -1»:
+    # cambia solo l'intestazione, il dato resta la consistenza a fine mese precedente,
+    # quindi rif non cambia. Le vecchie etichette restano come alias, cosi' i file gia'
+    # emessi continuano a caricarsi.
+    Misura("PFN", "PFN M", "M-1", "€", "stock", alias=("PFN M -1",)),
+    Misura("LIQUIDITA", "DISPONIBILITA' LIQUIDE M", "M-1", "€", "stock",
+           alias=("DISPONIBILITA' LIQUIDE M -1",)),
+    Misura("DEBITI_NEWATT", "DEBITI VERSO NEWATT M", "M-1", "€", "stock",
+           alias=("DEBITI VERSO NEWATT M-1",)),
     # il nome giusto e' senza «adj»; alcuni Excel (Gazel ott 2026) lo portano ancora
     Misura("INSOLUTO", "% INSOLUTO M-1", "M-1", "%", "rapporto", alias=("% INSOLUTO adj M-1",)),
     Misura("INSOLUTO_12M", "% INSOLUTO 12 MESI", "M-1", "%", "rapporto",
