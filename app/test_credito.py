@@ -594,7 +594,7 @@ def _df_obiettivi(obiettivi: dict, societa="gazel", anno=2026) -> pd.DataFrame:
 
 
 def _pagina(pagina: str, ruolo: str = "admin", perimetro=("lifegate", "gazel", "migliora"),
-            obiettivi=None) -> AppTest:
+            obiettivi=None, kpi_valori=None) -> AppTest:
     st.cache_data.clear()
     val, det, car = _df_credito(_imp())
     ob = _df_obiettivi(obiettivi or {})
@@ -611,7 +611,8 @@ def _pagina(pagina: str, ruolo: str = "admin", perimetro=("lifegate", "gazel", "
     cd.carica_valori = lambda s: val if s == "gazel" else vuoto(cd.COLONNE_VALORI)
     cd.carica_dettaglio = lambda s: det if s == "gazel" else vuoto(cd.COLONNE_DETTAGLIO)
     cd.carica_caricamenti = lambda s=None: car
-    kpi_dati.carica_valori = lambda s: vuoto(kpi_dati.COLONNE_VALORI)
+    kpi_dati.carica_valori = (lambda s: vuoto(kpi_dati.COLONNE_VALORI)) if kpi_valori is None else \
+        (lambda s: kpi_valori[kpi_valori["societa"] == s])
     try:
         at = AppTest.from_file("app.py", default_timeout=120)
         at.session_state["authentication_status"] = True
@@ -632,7 +633,8 @@ def _testo(at) -> str:
 
 def test_pagine():
     for pagina, segni in (
-            ("moduli/credito_gruppo.py", ("Credito · Confronto società", "report novembre 2026", "non caricato")),
+            ("moduli/credito_gruppo.py", ("Credito · Confronto società", "report novembre 2026", "non caricato",
+                                          "% Scaduto totali / crediti commerciali totali")),
             ("moduli/credito_gazel.py", ("Credito · Gazel · Panoramica", "Cash at risk", "quadra con l&#x27;Aging",
                                          "Aging dello scaduto")),
             ("moduli/credito_gazel_recupero.py", ("Recovery rate", "Diffide, sospensioni")),
@@ -689,6 +691,32 @@ def test_frecce_nelle_pagine():
           "tabella recovery; pagina Obiettivi")
 
 
+def test_sdd_dal_modulo_kpi():
+    """«Clienti con SDD» nella Panoramica viene dal modulo KPI: il report del
+    Credito di novembre mostra la voce M -1 della «Dashboard KPI» di dicembre,
+    che ha competenza novembre."""
+    riga = dict.fromkeys(kpi_dati.COLONNE_VALORI)
+    riga.update(societa="gazel", anno=2026, mese=12, caricamento_id=1,
+                caricato_il=pd.Timestamp("2026-12-02 09:00", tz="UTC"), caricato_da="Tester",
+                codice="SDD", anno_comp=2026, mese_comp=11, valore=0.831, testo="")
+    kpi = pd.DataFrame([riga], columns=kpi_dati.COLONNE_VALORI)
+    at = _pagina("moduli/credito_gazel.py", kpi_valori=kpi)
+    assert not at.exception, [str(e.value)[:300] for e in at.exception]
+    t = _testo(at)
+    assert "83,1" in t, "il valore del modulo KPI, non lo 0,2133 del file del Credito"
+    assert "Dal modulo KPI" in t, "la tessera dice da dove arriva il numero"
+    # nel KPI non c'e' quel mese: resta il valore del file del Credito, con la nota
+    t2 = _testo(_pagina("moduli/credito_gazel.py"))
+    assert "21,3" in t2 and "Nel modulo KPI manca per questo mese" in t2
+    # stessa fonte nel Confronto societa'
+    tc = _testo(_pagina("moduli/credito_gruppo.py", kpi_valori=kpi))
+    assert "83,1" in tc, "anche il confronto legge il modulo KPI"
+    tc2 = _testo(_pagina("moduli/credito_gruppo.py"))
+    assert "21,3" in tc2, "senza il mese nel KPI il confronto ripiega sul file del Credito"
+    print("OK - Clienti con SDD dal modulo KPI in Panoramica e Confronto (competenza = mese del "
+          "report del Credito), ripiego sul file del Credito")
+
+
 if __name__ == "__main__":
     test_lettura()
     test_diffide_formati()
@@ -704,5 +732,6 @@ if __name__ == "__main__":
     test_confronto_con_il_mese_prima()
     test_salvataggio()
     test_pagine()
+    test_sdd_dal_modulo_kpi()
     test_frecce_nelle_pagine()
     print("\nTutti i test del Credito OK")

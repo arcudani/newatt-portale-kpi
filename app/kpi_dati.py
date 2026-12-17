@@ -36,6 +36,18 @@ def carica_valori(societa: str) -> pd.DataFrame:
     return df
 
 
+def valori_per_competenza(societa: str, codice: str) -> dict:
+    """{(anno, mese) di competenza: valore} di una misura, dai report caricati
+    qui. Lo usa il Credito per «Clienti con SDD»: la competenza e' il mese di
+    cui parla il dato, quindi combacia con il mese del report del Credito (che
+    e' l'ultimo mese chiuso)."""
+    df = carica_valori(societa)
+    if df.empty:
+        return {}
+    sel = df[(df["codice"] == codice) & df["valore"].notna()].sort_values(["anno", "mese"])
+    return {(int(r.anno_comp), int(r.mese_comp)): float(r.valore) for r in sel.itertuples()}
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def carica_caricamenti(societa: str | None = None) -> pd.DataFrame:
     """Registro dei caricamenti (tutte le versioni, anche annullate)."""

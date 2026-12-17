@@ -30,6 +30,7 @@ import credito_import as ci
 import file_condivisi as fc
 import formato as fmt
 import kpi_catalogo as kc
+import kpi_dati
 import kpi_obiettivi as ko
 import registro_moduli
 import ui_kpi
@@ -235,21 +236,45 @@ def pagina_panoramica(societa: str) -> None:
     mesi_fino = [cc.sposta(anno, mese, -i) for i in range(quanti - 1, -1, -1)]
     mappe = {x: cd.mappa(df, *x)[0] for x in caricati}
     obiettivi = cd.obiettivi_anno(societa, anno)
+    # «Clienti con SDD» si prende dal modulo KPI, non da questo file. I due moduli
+    # si incontrano sul mese di cui parla il dato: il report del Credito di
+    # novembre e la «Dashboard KPI» di dicembre (voce M -1) dicono entrambi
+    # novembre. Se nel KPI quel mese manca resta il valore del file del Credito.
+    sdd, avviso_sdd = _sdd_kpi(societa)
+    sdd_da_kpi = (anno, mese) in sdd
+    valori["SDD_PCT"] = sdd.get((anno, mese), valori.get("SDD_PCT"))
+    if precedenti:
+        precedente["SDD_PCT"] = sdd.get(precedenti[-1], precedente.get("SDD_PCT"))
+    for x, mappa_x in mappe.items():
+        mappa_x["SDD_PCT"] = sdd.get(x, mappa_x.get("SDD_PCT"))
     for i, famiglia in enumerate(cc.FAMIGLIE):
         voci = []
         for t in [t for t in cc.TESSERE if t.famiglia == famiglia]:
             serie = [mappe.get(x, {}).get(t.codice) for x in mesi_fino]
-            voci.append((f"cr_{societa}_{t.codice}",
-                         modello(t, valori, precedente, serie, anno, mese, data_rif, periodo, verifiche,
-                                 obiettivi, testi), None))
+            vm = modello(t, valori, precedente, serie, anno, mese, data_rif, periodo, verifiche,
+                         obiettivi, testi)
+            if t.codice == "SDD_PCT":
+                if sdd_da_kpi:
+                    vm["note"].append("Dal modulo KPI, file «Dashboard KPI».")
+                elif valori.get("SDD_PCT") is not None:
+                    vm["note"].append("Nel modulo KPI manca per questo mese: "
+                                      "valore dal file del Credito.")
+                else:
+                    vm["note"] = [n for n in vm["note"] if "foglio DASHBOARD" not in n]
+                    vm["note"].append("Non caricato: manca sia nel modulo KPI "
+                                      "sia nel file del Credito.")
+            voci.append((f"cr_{societa}_{t.codice}", vm, None))
         ui_kpi._fascia(f"cr_{societa}_{i}", famiglia, i, voci)
+    if avviso_sdd:
+        st.caption(avviso_sdd)
     _aging(det, anno, mese, f"pan_{societa}")
     st.caption("KPI del foglio DASHBOARD dell'Excel «KPI CREDITO». Il report di un mese è l'ultimo mese "
                "chiuso (M-1 nel file). ✓ = valore del DASHBOARD verificato con il foglio da cui viene; "
                "⚠ = da controllare nel file. Il confronto è con il report del mese prima, anche "
                "nelle righe di dettaglio (piccola variazione accanto al valore). La linea in ogni riquadro è "
                "l'andamento di tutto lo storico caricato: ogni report mensile aggiunge un punto, con "
-               "il valore scritto sopra e il mese sotto. "
+               "il valore scritto sopra e il mese sotto. «Clienti con SDD» arriva dal modulo KPI "
+               "(file «Dashboard KPI» del mese dopo), non da questo file. "
                + LEGENDA_OBIETTIVI)
 
 
@@ -496,6 +521,18 @@ def pagina_agenzie(societa: str) -> None:
 # Confronto tra società
 # =============================================================================
 
+def _sdd_kpi(societa: str) -> tuple[dict, str]:
+    """«Clienti con SDD» si legge SEMPRE dal modulo KPI: ({(anno, mese) di
+    competenza: valore}, avviso). La competenza del KPI e' il mese di cui parla
+    il dato, quindi combacia col mese del report del Credito. Se il modulo KPI
+    non risponde si torna al valore del file del Credito, dicendolo."""
+    try:
+        return kpi_dati.valori_per_competenza(societa, "SDD"), ""
+    except Exception as e:  # noqa: BLE001 — il Credito non deve cadere per il KPI
+        return {}, (f"📡 {kc.SOCIETA[societa]}: modulo KPI non raggiungibile ({e}). "
+                    "«Clienti con SDD» resta quello del file del Credito.")
+
+
 CSS_CONFRONTO = """<style>
 .cr-conf { width:100%; border-collapse:separate; border-spacing:0; background:#fff; border:1px solid var(--mg-line);
   border-radius:18px; overflow:hidden; box-shadow:var(--mg-sh); font-size:14px; }
@@ -518,7 +555,7 @@ def pagina_confronto(perimetro: list) -> None:
     if not perimetro:
         st.warning("Il tuo utente non ha società assegnate nel modulo Credito: chiedi all'amministratore.")
         return
-    dati = {}
+    dati, avvisi_sdd = {}, []
     for s in perimetro:
         try:
             df = cd.carica_valori(s)
@@ -527,14 +564,24 @@ def pagina_confronto(perimetro: list) -> None:
             df = pd.DataFrame()
         if not df.empty:
             a, m = cd.mesi(df)[-1]
-            dati[s] = (a, m, cd.mappa(df, a, m)[0], cd.obiettivi_anno(s, a))
+            valori_s = cd.mappa(df, a, m)[0]
+            # «Clienti con SDD» dal modulo KPI, come nella Panoramica: se quel mese
+            # li' manca resta il valore del file del Credito.
+            sdd, avviso_sdd = _sdd_kpi(s)
+            valori_s["SDD_PCT"] = sdd.get((a, m), valori_s.get("SDD_PCT"))
+            if avviso_sdd:
+                avvisi_sdd.append(avviso_sdd)
+            dati[s] = (a, m, valori_s, cd.obiettivi_anno(s, a))
     testa = "<th>Indicatore</th>" + "".join(
         f"<th>{ui_kpi._logo_societa(s).replace('margin-bottom:12px', 'margin-bottom:6px')}"
         + (f"report {escape(cc.mese_lungo(*dati[s][:2]))}" if s in dati else "non caricato") + "</th>"
         for s in perimetro)
     corpo, con_obiettivi = [], False
     for codice, nome, direzione in cc.CONFRONTO:
-        u = cc.voce(codice).unita
+        voce = cc.voce(codice)
+        u = voce.unita
+        # sotto il nome la stessa descrizione della Panoramica: l'etichetta del foglio
+        descrizione = voce.etichette[0][0] if voce.etichette else ""
         vals = {s: dati[s][2].get(codice) for s in dati}
         presenti = {s: v for s, v in vals.items() if v is not None}
         migliore = (max(presenti, key=lambda s: presenti[s] * direzione)
@@ -545,7 +592,7 @@ def pagina_confronto(perimetro: list) -> None:
                 celle.append("<td class='nd'>—</td>")
                 continue
             v = vals.get(s)
-            rif = cc.testo_rif(cc.voce(codice).rif, *dati[s][:2])
+            rif = cc.testo_rif(voce.rif, *dati[s][:2])
             segno = _segno(v, dati[s][3], codice)
             con_obiettivi = con_obiettivi or segno is not None
             celle.append("<td class='nd'>—</td>" if v is None else
@@ -556,7 +603,9 @@ def pagina_confronto(perimetro: list) -> None:
                          + (f" · obiettivo {escape(_testo_obiettivo(cc.obiettivo_di(dati[s][3], codice), u))}"
                             if segno else "") + "</small></td>")
         verso = "più alto è meglio" if direzione > 0 else "più basso è meglio"
-        corpo.append(f"<tr><td>{escape(nome)}<small>{verso}</small></td>{''.join(celle)}</tr>")
+        corpo.append(f"<tr><td>{escape(nome)}"
+                     + (f"<small>{escape(descrizione)}</small>" if descrizione else "")
+                     + f"<small>{verso}</small></td>{''.join(celle)}</tr>")
     st.markdown(CSS_CONFRONTO + f"<table class='cr-conf'><thead><tr>{testa}</tr></thead>"
                 f"<tbody>{''.join(corpo)}</tbody></table>", unsafe_allow_html=True)
     if len(dati) < len(perimetro):
@@ -564,7 +613,10 @@ def pagina_confronto(perimetro: list) -> None:
                    "di tutte, possibilmente dello stesso mese.")
     elif len({dati[s][:2] for s in dati}) > 1:
         st.caption("⚠ Le società hanno report di mesi diversi: guarda il mese sotto ogni logo.")
-    st.caption("«migliore» si assegna solo alle percentuali: gli importi dipendono dalla dimensione della società.")
+    st.caption("«migliore» si assegna solo alle percentuali: gli importi dipendono dalla dimensione della società. "
+               "«Clienti con SDD» arriva dal modulo KPI; dove lì manca il mese, dal file del Credito.")
+    for avviso in avvisi_sdd:
+        st.caption(avviso)
     st.caption(LEGENDA_OBIETTIVI if con_obiettivi else
                "Nessun obiettivo definito per questi KPI: con gli obiettivi (pagina «Obiettivi credito») "
                "accanto a ogni valore compare una freccia verde o rossa.")
