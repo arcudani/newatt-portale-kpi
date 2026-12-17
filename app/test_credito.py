@@ -117,7 +117,9 @@ def test_varianti_lifegate():
 
 def test_riservatezza():
     imp = _imp()
-    tutto = repr(imp.__dict__)
+    # fuori il digest: l'xlsx di prova si porta dentro l'ora di creazione, quindi
+    # cambia a ogni run, e un "999" capitato nell'hash faceva cadere il test
+    tutto = repr({k: v for k, v in imp.__dict__.items() if k != "sha256"})
     for vietato in ("Cliente Finto", "C001", "C002", "XXXFNT", "NON LEGGERE", "999", "rateizzazione"):
         assert vietato not in tutto, vietato
     assert "rateizzazione" in dp.NOTA_FINTA, "la colonna NOTE del DASHBOARD non si legge"
@@ -717,6 +719,19 @@ def test_sdd_dal_modulo_kpi():
           "report del Credito), ripiego sul file del Credito")
 
 
+def test_sdd_ordine_fonti():
+    """«Clienti con SDD»: prima il KPI del mese, poi il file del Credito, poi
+    l'ultimo mese KPI disponibile; mai un mese piu' recente del report."""
+    kpi = {(2026, 9): 0.86, (2026, 10): 0.82, (2027, 1): 0.90}
+    assert ui_credito._sdd_valore(kpi, 2026, 10, 0.50) == (0.82, None)
+    assert ui_credito._sdd_valore(kpi, 2026, 11, 0.71) == (0.71, None)
+    assert ui_credito._sdd_valore(kpi, 2026, 11, None) == (0.82, (2026, 10))
+    assert ui_credito._sdd_valore(kpi, 2026, 8, None) == (None, None)
+    assert ui_credito._sdd_valore({}, 2026, 11, None) == (None, None)
+    print("OK - Clienti con SDD: ordine delle fonti (KPI del mese, file del Credito, ultimo mese "
+          "caricato nel KPI) e mai un mese piu' recente del report")
+
+
 if __name__ == "__main__":
     test_lettura()
     test_diffide_formati()
@@ -733,5 +748,6 @@ if __name__ == "__main__":
     test_salvataggio()
     test_pagine()
     test_sdd_dal_modulo_kpi()
+    test_sdd_ordine_fonti()
     test_frecce_nelle_pagine()
     print("\nTutti i test del Credito OK")

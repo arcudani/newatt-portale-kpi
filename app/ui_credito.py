@@ -242,11 +242,13 @@ def pagina_panoramica(societa: str) -> None:
     # novembre. Se nel KPI quel mese manca resta il valore del file del Credito.
     sdd, avviso_sdd = _sdd_kpi(societa)
     sdd_da_kpi = (anno, mese) in sdd
-    valori["SDD_PCT"] = sdd.get((anno, mese), valori.get("SDD_PCT"))
+    # la serie e il confronto col mese prima restano sull'incrocio esatto: un
+    # valore vecchio ripetuto nei mesi falserebbe la linea e la variazione
     if precedenti:
         precedente["SDD_PCT"] = sdd.get(precedenti[-1], precedente.get("SDD_PCT"))
     for x, mappa_x in mappe.items():
         mappa_x["SDD_PCT"] = sdd.get(x, mappa_x.get("SDD_PCT"))
+    valori["SDD_PCT"], sdd_vecchio = _sdd_valore(sdd, anno, mese, valori.get("SDD_PCT"))
     for i, famiglia in enumerate(cc.FAMIGLIE):
         voci = []
         for t in [t for t in cc.TESSERE if t.famiglia == famiglia]:
@@ -256,6 +258,13 @@ def pagina_panoramica(societa: str) -> None:
             if t.codice == "SDD_PCT":
                 if sdd_da_kpi:
                     vm["note"].append("Dal modulo KPI, file «Dashboard KPI».")
+                elif sdd_vecchio:
+                    # e' il mese del dato, non quello del report: niente variazione
+                    vm["rif"] = cc.mese_lungo(*sdd_vecchio)
+                    vm.pop("delta", None)
+                    vm["note"].append(f"Dal modulo KPI: {cc.mese_lungo(*sdd_vecchio)}, l'ultimo mese "
+                                      "caricato. Per questo mese manca sia nel KPI sia nel file "
+                                      "del Credito.")
                 elif valori.get("SDD_PCT") is not None:
                     vm["note"].append("Nel modulo KPI manca per questo mese: "
                                       "valore dal file del Credito.")
@@ -533,6 +542,19 @@ def _sdd_kpi(societa: str) -> tuple[dict, str]:
                     "«Clienti con SDD» resta quello del file del Credito.")
 
 
+def _sdd_valore(kpi: dict, anno: int, mese: int, dal_credito):
+    """Valore di «Clienti con SDD» per un report del Credito, nell'ordine:
+    il mese chiesto nel modulo KPI, poi lo stesso mese nel file del Credito,
+    poi l'ultimo mese KPI piu' vecchio disponibile (mai uno piu' recente del
+    mese chiesto). Torna (valore, (anno, mese) del dato se e' un mese vecchio)."""
+    if (anno, mese) in kpi:
+        return kpi[(anno, mese)], None
+    if dal_credito is not None:
+        return dal_credito, None
+    vecchi = [x for x in kpi if x <= (anno, mese)]
+    return (kpi[max(vecchi)], max(vecchi)) if vecchi else (None, None)
+
+
 CSS_CONFRONTO = """<style>
 .cr-conf { width:100%; border-collapse:separate; border-spacing:0; background:#fff; border:1px solid var(--mg-line);
   border-radius:18px; overflow:hidden; box-shadow:var(--mg-sh); font-size:14px; }
@@ -555,7 +577,7 @@ def pagina_confronto(perimetro: list) -> None:
     if not perimetro:
         st.warning("Il tuo utente non ha società assegnate nel modulo Credito: chiedi all'amministratore.")
         return
-    dati, avvisi_sdd = {}, []
+    dati, avvisi_sdd, sdd_vecchi = {}, [], {}
     for s in perimetro:
         try:
             df = cd.carica_valori(s)
@@ -568,7 +590,7 @@ def pagina_confronto(perimetro: list) -> None:
             # «Clienti con SDD» dal modulo KPI, come nella Panoramica: se quel mese
             # li' manca resta il valore del file del Credito.
             sdd, avviso_sdd = _sdd_kpi(s)
-            valori_s["SDD_PCT"] = sdd.get((a, m), valori_s.get("SDD_PCT"))
+            valori_s["SDD_PCT"], sdd_vecchi[s] = _sdd_valore(sdd, a, m, valori_s.get("SDD_PCT"))
             if avviso_sdd:
                 avvisi_sdd.append(avviso_sdd)
             dati[s] = (a, m, valori_s, cd.obiettivi_anno(s, a))
@@ -584,6 +606,8 @@ def pagina_confronto(perimetro: list) -> None:
         descrizione = voce.etichette[0][0] if voce.etichette else ""
         vals = {s: dati[s][2].get(codice) for s in dati}
         presenti = {s: v for s, v in vals.items() if v is not None}
+        if codice == "SDD_PCT":   # un valore di un mese piu' vecchio non entra in gara
+            presenti = {s: v for s, v in presenti.items() if not sdd_vecchi.get(s)}
         migliore = (max(presenti, key=lambda s: presenti[s] * direzione)
                     if u == "%" and len(presenti) >= 2 else None)
         celle = []
@@ -592,7 +616,8 @@ def pagina_confronto(perimetro: list) -> None:
                 celle.append("<td class='nd'>—</td>")
                 continue
             v = vals.get(s)
-            rif = cc.testo_rif(voce.rif, *dati[s][:2])
+            rif = (cc.mese_lungo(*sdd_vecchi[s]) if codice == "SDD_PCT" and sdd_vecchi.get(s)
+                   else cc.testo_rif(voce.rif, *dati[s][:2]))
             segno = _segno(v, dati[s][3], codice)
             con_obiettivi = con_obiettivi or segno is not None
             celle.append("<td class='nd'>—</td>" if v is None else
@@ -614,7 +639,9 @@ def pagina_confronto(perimetro: list) -> None:
     elif len({dati[s][:2] for s in dati}) > 1:
         st.caption("⚠ Le società hanno report di mesi diversi: guarda il mese sotto ogni logo.")
     st.caption("«migliore» si assegna solo alle percentuali: gli importi dipendono dalla dimensione della società. "
-               "«Clienti con SDD» arriva dal modulo KPI; dove lì manca il mese, dal file del Credito.")
+               "«Clienti con SDD» arriva dal modulo KPI; dove lì manca il mese, dal file del Credito; "
+               "se manca in entrambi, dall'ultimo mese caricato nel KPI, scritto sotto il valore "
+               "(e fuori dalla gara del «migliore»).")
     for avviso in avvisi_sdd:
         st.caption(avviso)
     st.caption(LEGENDA_OBIETTIVI if con_obiettivi else
