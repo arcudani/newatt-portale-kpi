@@ -382,10 +382,39 @@ def _riquadro(chiave: str, vm: dict, dest: Optional[registro_moduli.Modulo] = No
         vm["postit"] = ui_postit.voci(ch)
     with st.container(key=f"kpi_{chiave}"):
         st.markdown(branding.riquadro_kpi(vm), unsafe_allow_html=True)
-        if dest is not None:
+        # in modalità post-it il riquadro non è un collegamento: sotto c'è solo il pulsante del post-it
+        if dest is not None and not (ch and ui_postit.attiva()):
             st.page_link(dest.file, label=f"Apri {kc.SOCIETA.get(dest.societa, '')} · {dest.titolo}")
         if ch:
             ui_postit.pulsante(ch)
+
+
+def conferma_sostituzione(prec: Optional[dict], cosa: str, sha256: str, chiave: str) -> bool:
+    """Pagine di caricamento: se il mese è già stato caricato (prec = *_dati.in_uso)
+    avvisa che il nuovo file lo sostituisce e chiede la spunta. True = si può salvare."""
+    if not prec:
+        return True
+    quando = pd.Timestamp(prec["caricato_il"])
+    quando = (quando.tz_convert("Europe/Rome") if quando.tzinfo else quando).strftime("%d/%m/%Y alle %H:%M")
+    dati_al = f", dati al {prec['data_rif']:%d/%m/%Y}" if prec.get("data_rif") else ""
+    uguale = bool(sha256) and sha256 == prec.get("file_sha256")
+    st.warning(
+        f"**{cosa} è già stato caricato**: caricamento n. {prec['id']}, file «{prec['file_nome']}»{dati_al}, "
+        f"salvato da {prec['caricato_da']} il {quando}.\n\n"
+        + ("Il file che stai caricando è **identico** a quello: non serve salvarlo di nuovo.\n\n" if uguale else "")
+        + "Se salvi, **i dati di questo file sostituiscono quelli esistenti** in tutte le pagine del portale. "
+          "Il caricamento precedente non si cancella: resta nello storico come «sostituito» e un amministratore "
+          "può tornare indietro annullando quello nuovo. I post-it del mese restano.")
+    return st.checkbox(f"Confermo: sostituisco i dati di {cosa}", key=chiave)
+
+
+def stati_caricamenti(reg: pd.DataFrame) -> list[str]:
+    """Stato di ogni riga dello storico: «in uso» l'ultimo caricamento non annullato
+    di società e mese (quello che il portale mostra), «sostituito» i precedenti."""
+    validi = reg[~reg["annullato"].astype(bool)]
+    ultimi = set(validi.groupby(["societa", "anno", "mese"])["id"].max()) if not validi.empty else set()
+    return ["annullato" if a else "in uso" if i in ultimi else "sostituito"
+            for i, a in zip(reg["id"], reg["annullato"].astype(bool))]
 
 
 # Logo a colori di ogni società (file in assets/, altezza nel riquadro bianco)
@@ -617,4 +646,6 @@ def panoramica(perimetro: list[str]) -> None:
                          registro_moduli.PER_SOCIETA_LIVELLO[(societa, t.livello)]))
         _fascia(f"G_{societa}", nome, i, voci, f"report {mese_lungo(anno, mese)}",
                 logo=_logo_societa(societa))
-    st.caption("Clicca un riquadro per aprire il cruscotto completo della società.")
+    st.caption("Modalità post-it accesa: usa il pulsante «Post-it» sotto ogni KPI. Per aprire il cruscotto "
+               "della società dal riquadro, spegnila." if ui_postit.attiva() else
+               "Clicca un riquadro per aprire il cruscotto completo della società.")

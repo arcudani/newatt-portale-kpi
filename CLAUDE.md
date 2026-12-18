@@ -19,6 +19,10 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
   con l'utente di database dedicato **`kpi_portale`** (vede solo `kpi_*`; migrazioni `kpi001`,
   `kpi002`). Storico: ogni Excel = un record `kpi_caricamenti` + `kpi_valori`; ricaricare un mese crea
   una nuova versione (vale l'ultima non annullata, vista `kpi_valori_correnti`); l'admin può annullare.
+  **Ricaricare un mese già caricato** (KPI e Credito): la pagina mostra il caricamento in uso (`*_dati.in_uso`)
+  e chiede la spunta «Confermo: sostituisco i dati» (`ui_kpi.conferma_sostituzione`); i dati nuovi prendono
+  per intero il posto dei vecchi nelle pagine, il vecchio resta nello storico come «sostituito»
+  (`ui_kpi.stati_caricamenti`) e torna «in uso» se l'admin annulla il nuovo. Niente DELETE: il ruolo non l'ha.
   I valori sono **year-to-date**: il valore del singolo mese dei flussi si ricava per differenza.
 - `ui_kpi.py` — dashboard di società (`pagina_societa`) e panoramica di gruppo (`panoramica`).
 - Login su `kpi_utenti` (`auth.py`): ruoli admin / caricatore / lettore, **perimetro** di società
@@ -94,6 +98,10 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
   (colonna «Post-it» in Utenti e accessi), accendendo **Modalità post-it** nel menu laterale. Il permesso si verifica
   nell'INSERT/UPDATE stesso. Si toglie senza cancellare. Pagina nuova: `vm["chiave_postit"]` per i riquadri,
   `ui_postit.pannello` per i pannelli. Nei test delle pagine: `dati_prova.senza_postit()`.
+  Aspetto: foglietto adesivo (`branding.postit`, CSS `.mg-post .mg-pn`), sempre **nel flusso** sotto i valori, mai
+  sovrapposto ai dati. In modalità post-it il **Confronto società** del Credito si disegna a righe di Streamlit
+  (`cr_confp`, stesso contenuto della tabella) per avere il pulsante sotto ogni valore, e nella **Panoramica di
+  gruppo** i riquadri non sono collegamenti (resta solo il pulsante). Verificato anche su Streamlit 1.67.
 - **Insoluto per anzianità**: il riquadro «% Insoluto» (KPI, Livello I) mostra una barra al 100% con 4 fasce
   (entro 30, 30–60, 60–90, oltre 90 gg; `credito_catalogo.FASCE_INSOLUTO`, quote arrotondate in modo che la somma
   sia esattamente 100,0%). I dati sono i **soli totali dell'Aging del modulo Credito** (`credito_dati.carica_aging`

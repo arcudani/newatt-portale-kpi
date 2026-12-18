@@ -31,8 +31,9 @@ st.markdown(
     "foglio <b>DASHBOARD</b> e i due fogli per agente <b>VENDITE</b> e <b>SWITCH OUT</b>; gli altri "
     "fogli, compresi quelli con i dati dei clienti, non vengono letti né salvati; "
     "società e mese si ricavano dal titolo in alto, «KPI MONITORING GAZEL OTTOBRE 2026», e puoi "
-    "correggerli prima di salvare. Ricaricare un mese già presente crea una nuova versione: "
-    "nulla viene sovrascritto.</div>", unsafe_allow_html=True)
+    "correggerli prima di salvare. Se ricarichi un mese già presente, dopo una conferma i nuovi dati "
+    "<b>sostituiscono</b> quelli mostrati; il caricamento precedente resta nello storico.</div>",
+    unsafe_allow_html=True)
 
 
 @st.cache_data(show_spinner=False, max_entries=4)
@@ -89,14 +90,10 @@ if file is not None:
             for avviso in [*imp.avvisi, *imp.avvisi_commerciali]:
                 st.warning(avviso)
             try:
-                gia = kpi_dati.versioni_esistenti(societa, int(anno), mese)
+                gia = kpi_dati.in_uso(societa, int(anno), mese)
             except Exception as e:  # noqa: BLE001
                 st.error(f"📡 Impossibile controllare i caricamenti esistenti: {e}")
                 st.stop()
-            if gia:
-                st.info(f"Per {kc.SOCIETA[societa]} · {ui_kpi.mese_lungo(int(anno), mese)} ci sono già "
-                        f"{gia} caricamenti: salvando crei la versione {gia + 1}, le precedenti restano "
-                        "nello storico.")
 
             righe = []
             for r in ki.righe_da_salvare(imp, int(anno), mese):
@@ -114,7 +111,11 @@ if file is not None:
             st.dataframe(pd.DataFrame(righe), hide_index=True, width="stretch", height=420)
             note = st.text_input("Nota (facoltativa)", key="kpi_up_note",
                                  placeholder="es. riemissione dopo correzione del churn")
-            if st.button("Conferma e salva", type="primary", key="kpi_up_salva"):
+            confermato = ui_kpi.conferma_sostituzione(
+                gia, f"{kc.SOCIETA[societa]} · {ui_kpi.mese_lungo(int(anno), mese)}", imp.sha256,
+                f"kpi_up_sost_{societa}_{int(anno)}_{mese}")
+            if st.button("Sostituisci e salva" if gia else "Conferma e salva", type="primary", key="kpi_up_salva",
+                         disabled=not confermato):
                 try:
                     cid = kpi_dati.salva_caricamento(imp, societa, int(anno), mese, file.name,
                                                      utente, note)
@@ -146,9 +147,11 @@ with st.container(key="panel_storico_caricamenti"):
             "Caricato da": reg["caricato_da"],
             "Caricato il": pd.to_datetime(reg["caricato_il"], utc=True).dt.tz_convert("Europe/Rome")
                     .dt.strftime("%d/%m/%Y %H:%M"),
-            "Stato": reg["annullato"].map({True: "annullato", False: "valido"}),
+            "Stato": ui_kpi.stati_caricamenti(reg),
             "Note": reg["note"]})
         st.dataframe(vista, hide_index=True, width="stretch")
+        st.caption("«in uso» = i dati che il portale mostra per quel mese; «sostituito» = caricamento precedente "
+                   "dello stesso mese, conservato.")
         if ruolo == "admin":
             validi = reg[~reg["annullato"]]
             if not validi.empty:

@@ -403,11 +403,25 @@ MIGLIORA_CSS = """
     .mg-ag tr:last-child th, .mg-ag tr:last-child td { border-bottom:0; }
 
     /* === Post-it sui KPI === */
-    .mg-post { display:flex; flex-direction:column; gap:6px; }
-    .mg-post div { background:#fff6d1; border-left:3px solid #f5c400; border-radius:4px; padding:7px 10px;
-        font-size:13px; line-height:18px; color:var(--mg-ink); overflow-wrap:anywhere; text-align:left; }
+    /* foglietto adesivo: striscia di colla in alto, angolo piegato, ombra, leggermente storto.
+       Resta nel flusso della pagina, sotto i valori: non copre mai i dati. */
+    .mg-post { display:flex; flex-wrap:wrap; gap:14px 16px; padding:8px 6px 10px; }
+    .mg-post .mg-pn { flex:0 1 230px; min-width:0; max-width:100%; transform:rotate(-1.2deg);
+        filter:drop-shadow(0 1px 1px rgba(60,48,0,.20)) drop-shadow(0 7px 6px rgba(60,48,0,.22)); }
+    .mg-post .mg-pn:nth-child(even) { transform:rotate(1deg); }
+    .mg-post .mg-pn > div { position:relative; box-sizing:border-box; min-height:78px; padding:17px 13px 11px;
+        display:flex; flex-direction:column; justify-content:space-between; gap:8px;
+        background:linear-gradient(180deg, #ffe45c 0, #ffec85 11px, #fff3a6 12px, #fff6b8 100%);
+        clip-path:polygon(0 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%);
+        font-size:13px; line-height:18px; font-weight:400; color:#2b2600; text-align:left; white-space:normal;
+        overflow-wrap:anywhere; }
+    .mg-post .mg-pn > div::after { content:""; position:absolute; right:0; bottom:0; width:16px; height:16px;
+        background:linear-gradient(135deg, #d9bd3c 0, #f0d968 50%, transparent 51%); }
+    .mg-post .mg-pn span { display:block; }
+    .mg-post .mg-pn small { display:block; font-size:11px; line-height:15px; font-style:italic; color:#6b5300;
+        padding-right:14px; }
     div[class*="st-key-panel_"] .mg-post { margin:4px 0 14px; }
-    .mg-post small { display:block; font-size:11px; line-height:15px; color:#6b5300; margin-top:2px; }
+    @media print { .mg-post .mg-pn { filter:none; border:1px solid #d9bd3c; } }
 
     /* === Pannelli e tabelle: card su bordo line, senza ombra === */
     div[class*="st-key-panel_"] { background:#fff !important; border:1px solid var(--mg-line) !important;
@@ -886,10 +900,10 @@ def ripartizione(r: dict) -> str:
 
 
 def postit(voci: list[tuple[str, str]]) -> str:
-    """Foglietti gialli con il commento e la firma («Nome · 17/12/2026»)."""
+    """Foglietti adesivi gialli con il commento e la firma («Nome · 17/12/2026»)."""
     return "<div class='mg-post'>" + "".join(
-        "<div>" + "<br>".join(escape(r) for r in testo.splitlines())
-        + f"<small>{escape(firma)}</small></div>" for testo, firma in voci) + "</div>" if voci else ""
+        "<div class='mg-pn'><div><span>" + "<br>".join(escape(r) for r in testo.splitlines())
+        + f"</span><small>{escape(firma)}</small></div></div>" for testo, firma in voci) + "</div>" if voci else ""
 
 
 def riquadro_kpi(vm: dict) -> str:

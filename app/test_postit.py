@@ -198,7 +198,14 @@ def test_pagine():
     import credito_catalogo as cc
     assert _pulsanti(at) == {*(f"postit_credito_gazel_{t.codice}" for t in cc.TESSERE),
                              "postit_credito_gazel_P_AGING"}, "un pulsante per ogni KPI"
-    print("OK - pagine del Credito: post-it visibili a tutti, comandi solo a chi è abilitato e in modalità post-it")
+    # confronto società: tabella normale da spenta; da accesa un pulsante sotto ogni valore, stessi dati
+    with _scenario(True, righe):
+        spento, acceso = _credito("moduli/credito_gruppo.py", False), _credito("moduli/credito_gruppo.py", True)
+    assert "<table class='cr-conf'>" in tc._testo(spento) and "<table class='cr-conf'>" not in tc._testo(acceso)
+    assert _pulsanti(acceso) == {f"postit_credito_gazel_{codice}" for codice, _, _ in cc.CONFRONTO}, _pulsanti(acceso)
+    assert all(x in tc._testo(acceso) for x in ("Rientro finto", "class='mg-pn'", "Piani di rientro in default"))
+    print("OK - pagine del Credito: post-it visibili a tutti, comandi solo a chi è abilitato e in modalità post-it; "
+          "nel confronto un pulsante sotto ogni valore")
 
 
 def test_pagine_kpi():
@@ -213,7 +220,17 @@ def test_pagine_kpi():
         at = tk._portale("moduli/kpi_gazel_l2.py", stato={ui_postit.MODO: True})
     assert not at.exception
     assert _pulsanti(at) == {f"postit_kpi_gazel_{t.codice}" for t in kc.TESSERE if t.livello == 2}
-    print("OK - pagine KPI: lo stesso post-it nella panoramica di gruppo e nella pagina della società")
+    # panoramica di gruppo: da accesa un pulsante per riquadro, e quei riquadri non sono più collegamenti
+    import ui_kpi
+    with _scenario(True, righe):
+        spento = tk._portale("moduli/gruppo.py")
+        acceso = tk._portale("moduli/gruppo.py", stato={ui_postit.MODO: True})
+    assert not acceso.exception and "Ebitda finto" in tk._testo(acceso)
+    assert _pulsanti(acceso) == {f"postit_kpi_gazel_{c}" for c in ui_kpi.TESSERE_PANORAMICA}, _pulsanti(acceso)
+    assert len(spento.get("page_link")) - len(acceso.get("page_link")) == len(ui_kpi.TESSERE_PANORAMICA)
+    assert "Modalità post-it accesa" in tk._testo(acceso) and "Modalità post-it accesa" not in tk._testo(spento)
+    print("OK - pagine KPI: lo stesso post-it nella panoramica di gruppo e nella pagina della società; "
+          "in modalità post-it i riquadri della panoramica hanno il pulsante")
 
 
 def _mini():

@@ -127,11 +127,17 @@ def svuota_cache() -> None:
         f.clear()
 
 
-def versioni_esistenti(societa: str, anno: int, mese: int) -> int:
+IN_USO = ["id", "file_nome", "file_sha256", "caricato_da", "caricato_il"]
+
+
+def in_uso(societa: str, anno: int, mese: int) -> dict | None:
+    """Il caricamento che il portale mostra oggi per quel mese (l'ultimo non
+    annullato, come la vista kpi_valori_correnti), None se il mese non è mai
+    stato caricato. Letto senza cache: decide la conferma di sostituzione."""
     righe = db.query(
-        "SELECT count(*) FROM public.kpi_caricamenti WHERE societa = %s AND anno = %s "
-        "AND mese = %s AND NOT annullato", (societa, anno, mese), base=BASE)
-    return int(righe[0][0]) if righe else 0
+        f"SELECT {', '.join(IN_USO)} FROM public.kpi_caricamenti WHERE societa = %s AND anno = %s "
+        "AND mese = %s AND NOT annullato ORDER BY id DESC LIMIT 1", (societa, anno, mese), base=BASE)
+    return dict(zip(IN_USO, righe[0])) if righe else None
 
 
 def salva_caricamento(imp: ki.KPIImportato, societa: str, anno: int, mese: int,

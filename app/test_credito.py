@@ -501,6 +501,68 @@ def test_salvataggio():
           "obiettivi: solo le righe cambiate")
 
 
+def _anteprima_finta():
+    import dati_prova
+    import credito_import
+    import ui_credito
+    imp = credito_import.leggi(dati_prova.workbook_credito(), "KPI CREDITO prova.xlsx")
+    ui_credito._anteprima(imp, "KPI CREDITO prova.xlsx", "Tester", ["gazel"])
+
+
+def test_sostituzione_di_un_mese():
+    """Mese già caricato: avviso, spunta obbligatoria, poi il nuovo caricamento prende il posto del vecchio."""
+    import ui_kpi
+    # quale caricamento è «in uso»: l'ultimo non annullato, come le viste *_correnti
+    viste, orig_q = [], db.query
+    db.query = lambda sql, params=None, base="newatt": viste.append((sql, params)) or [
+        (3, "vecchio.xlsx", "abc", date(2026, 12, 2), "Mario", pd.Timestamp("2026-12-11 09:30", tz="UTC"))]
+    try:
+        prec = cd.in_uso("gazel", 2026, 11)
+        assert prec["id"] == 3 and prec["file_nome"] == "vecchio.xlsx"
+        assert "NOT annullato ORDER BY id DESC LIMIT 1" in viste[0][0] and viste[0][1] == ("gazel", 2026, 11)
+        db.query = lambda *a, **k: []
+        assert cd.in_uso("gazel", 2026, 10) is None
+    finally:
+        db.query = orig_q
+    reg = pd.DataFrame({"id": [5, 4, 3, 2, 1], "societa": ["gazel", "gazel", "gazel", "lifegate", "gazel"],
+                        "anno": [2026] * 5, "mese": [11, 11, 11, 11, 10], "annullato": [True, False, False, False, False]})
+    assert ui_kpi.stati_caricamenti(reg) == ["annullato", "in uso", "sostituito", "in uso", "in uso"]
+    assert ui_kpi.stati_caricamenti(reg.iloc[:0]) == []
+    # pagina: senza precedenti si salva subito; con un precedente serve la spunta
+    import registro_moduli
+    salvati, orig = [], (cd.in_uso, cd.salva_caricamento, registro_moduli.PER_CREDITO)
+    registro_moduli.PER_CREDITO = {}        # fuori dall'app non c'è la pagina a cui collegarsi dopo il salvataggio
+    cd.salva_caricamento = lambda imp, s, a, m, nome, u, note="": salvati.append((s, a, m, nome)) or 9
+    try:
+        cd.in_uso = lambda s, a, m: None
+        at = AppTest.from_function(_anteprima_finta, default_timeout=120).run()
+        assert not at.exception, [str(e.value)[:300] for e in at.exception]
+        b = at.button(key="cr_up_salva")
+        assert b.label == "Conferma e salva" and not b.disabled and not at.checkbox
+        cd.in_uso = lambda s, a, m: prec
+        at = AppTest.from_function(_anteprima_finta, default_timeout=120).run()
+        assert not at.exception, [str(e.value)[:300] for e in at.exception]
+        avviso = " ".join(w.value for w in at.warning)
+        assert all(x in avviso for x in ("Gazel · novembre 2026 è già stato caricato", "n. 3", "vecchio.xlsx",
+                                         "dati al 02/12/2026", "Mario", "11/12/2026 alle 10:30",
+                                         "sostituiscono quelli esistenti")), avviso
+        assert "identico" not in avviso
+        b = at.button(key="cr_up_salva")
+        assert b.label == "Sostituisci e salva" and b.disabled, "senza spunta non si salva"
+        at.checkbox(key="cr_up_sost_gazel_2026_11").check().run()
+        assert not at.button(key="cr_up_salva").disabled and not salvati
+        at.button(key="cr_up_salva").click().run()
+        assert salvati == [("gazel", 2026, 11, "KPI CREDITO prova.xlsx")] and not at.exception, salvati
+        # stesso identico file: lo dice
+        sha = _imp().sha256
+        cd.in_uso = lambda s, a, m: {**prec, "file_sha256": sha}
+        at = AppTest.from_function(_anteprima_finta, default_timeout=120).run()
+        assert "identico" in " ".join(w.value for w in at.warning)
+    finally:
+        cd.in_uso, cd.salva_caricamento, registro_moduli.PER_CREDITO = orig
+    print("OK - mese già caricato: avviso con il caricamento in uso, spunta obbligatoria, storico «in uso»/«sostituito»")
+
+
 def test_ripartizione_scaduto():
     """Insoluto per anzianità (riquadro «% Insoluto» del modulo KPI): 4 fasce
     che coprono tutto l'Aging e sommano ESATTAMENTE a 100,0%."""
@@ -820,6 +882,7 @@ if __name__ == "__main__":
     test_piani_di_rientro()
     test_confronto_con_il_mese_prima()
     test_salvataggio()
+    test_sostituzione_di_un_mese()
     test_pagine()
     test_sdd_dal_modulo_kpi()
     test_sdd_ordine_fonti()

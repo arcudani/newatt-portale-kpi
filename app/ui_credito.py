@@ -604,15 +604,31 @@ CSS_CONFRONTO = """<style>
 .cr-conf thead th { background:#F7F8FC; font-weight:600; color:var(--mg-mut); font-size:12.5px; }
 .cr-conf thead th img { display:block; margin-left:auto; margin-bottom:6px; }
 .cr-conf tr:last-child td { border-bottom:0; }
-.cr-conf td b { font-size:18px; font-weight:700; color:var(--mg-ink); }
-.cr-conf td small { display:block; font-size:11.5px; color:var(--mg-mut); }
-.cr-conf .nd { color:#9AA1B5; }
-.cr-conf .det { margin-top:6px; padding-top:6px; border-top:1px dashed var(--mg-line); display:flex;
+.cr-conf td b, .cr-c b { font-size:18px; font-weight:700; color:var(--mg-ink); }
+.cr-conf td small, .cr-c small { display:block; font-size:11.5px; color:var(--mg-mut); }
+.cr-conf .nd, .cr-c.nd { color:#9AA1B5; }
+.cr-conf .det, .cr-c .det { margin-top:6px; padding-top:6px; border-top:1px dashed var(--mg-line); display:flex;
   flex-direction:column; gap:2px; font-size:12.5px; color:var(--mg-mut); }
-.cr-conf .mg-post { margin-top:8px; min-width:150px; white-space:normal; }
-.cr-conf .det b { font-size:12.5px; margin-left:6px; }
-.cr-conf .top { display:inline-block; margin-left:8px; font-size:11px; font-weight:700; padding:2px 8px;
+.cr-conf .mg-post, .cr-c .mg-post { margin-top:6px; justify-content:flex-end; padding-right:2px; }
+.cr-conf .mg-post .mg-pn, .cr-c .mg-post .mg-pn { flex-basis:210px; min-width:130px; }
+.cr-conf .det b, .cr-c .det b { font-size:12.5px; margin-left:6px; }
+.cr-conf .top, .cr-c .top { display:inline-block; margin-left:8px; font-size:11px; font-weight:700; padding:2px 8px;
   border-radius:999px; background:var(--mg-ok-bg); color:var(--mg-ok); vertical-align:middle; }
+/* modalità post-it: la stessa tabella a righe, con il pulsante sotto ogni valore */
+.st-key-cr_confp { background:#fff; border:1px solid var(--mg-line); border-radius:18px; overflow:hidden;
+  box-shadow:var(--mg-sh); gap:0 !important; font-size:14px; }
+[class*="st-key-cr_confp_"] { padding:12px 16px; border-bottom:1px solid #EEF1F8; }
+.st-key-cr_confp > div:last-child[class*="st-key-cr_confp_"], .st-key-cr_confp > div:last-child [class*="st-key-cr_confp_"]
+  { border-bottom:0; }
+.st-key-cr_confp_testa { background:#F7F8FC; font-weight:600; color:var(--mg-mut); font-size:12.5px; }
+/* logo sopra, mese del report sotto, allineati a destra (tabella e righe) */
+.cr-conf thead th > span:first-child, .st-key-cr_confp_testa .cr-c > span:first-child {
+  display:flex !important; width:fit-content; margin-left:auto; }
+.cr-c { text-align:right; }
+.cr-c.n { text-align:left; color:var(--mg-ink); }
+[class*="st-key-cr_confp_"] [data-testid="stElementContainer"]:has([data-testid="stButton"])
+  { align-self:flex-end; margin-left:auto; width:auto !important; }
+[class*="st-key-cr_confp_"] [data-testid="stVerticalBlock"] { gap:8px; }
 </style>"""
 
 
@@ -653,11 +669,10 @@ def pagina_confronto(perimetro: list) -> None:
             except Exception:  # noqa: BLE001 — senza dettaglio il confronto resta valido
                 pass
             dati[s] = (a, m, valori_s, cd.obiettivi_anno(s, a))
-    testa = "<th>Indicatore</th>" + "".join(
-        f"<th>{ui_kpi._logo_societa(s).replace('margin-bottom:12px', 'margin-bottom:6px')}"
-        + (f"report {escape(cc.mese_lungo(*dati[s][:2]))}" if s in dati else "non caricato") + "</th>"
-        for s in perimetro)
-    corpo, con_obiettivi = [], False
+    teste = ["Indicatore"] + [
+        ui_kpi._logo_societa(s).replace('margin-bottom:12px', 'margin-bottom:6px')
+        + (f"report {escape(cc.mese_lungo(*dati[s][:2]))}" if s in dati else "non caricato") for s in perimetro]
+    righe, con_obiettivi = [], False        # (codice, nome, prima cella, [(classe, contenuto) per società])
     for codice, nome, direzione in cc.CONFRONTO:
         voce = cc.voce(codice)
         u = voce.unita
@@ -672,7 +687,7 @@ def pagina_confronto(perimetro: list) -> None:
         celle = []
         for s in perimetro:
             if s not in dati:
-                celle.append("<td class='nd'>—</td>")
+                celle.append(("nd", "—"))
                 continue
             v = vals.get(s)
             rif = (cc.mese_lungo(*sdd_vecchi[s]) if codice == "SDD_PCT" and sdd_vecchi.get(s)
@@ -681,27 +696,41 @@ def pagina_confronto(perimetro: list) -> None:
             con_obiettivi = con_obiettivi or segno is not None
             # gli stessi post-it della Panoramica della società
             note = branding.postit(ui_postit.voci(Chiave("credito", s, codice, *dati[s][:2])))
-            celle.append(f"<td class='nd'>—{note}</td>" if v is None else
-                         "<td><b>" + (branding.freccia_obiettivo(*segno) if segno else "")
+            celle.append(("nd", f"—{note}") if v is None else ("",
+                         "<b>" + (branding.freccia_obiettivo(*segno) if segno else "")
                          + f"{escape(_t(v, u))}</b>"
                          + ("<span class='top'>migliore</span>" if s == migliore else "")
                          + f"<small>{escape(rif)}"
                          + (f" · obiettivo {escape(_testo_obiettivo(cc.obiettivo_di(dati[s][3], codice), u))}"
                             if segno else "") + "</small>"
-                         + (_rate_pdr(dati[s][2]) if codice == "PDR_DEFAULT_PCT" else "") + note + "</td>")
+                         + (_rate_pdr(dati[s][2]) if codice == "PDR_DEFAULT_PCT" else "") + note))
         verso = "più alto è meglio" if direzione > 0 else "più basso è meglio"
-        corpo.append(f"<tr><td>{escape(nome)}"
-                     + (f"<small>{escape(descrizione)}</small>" if descrizione else "")
-                     + f"<small>{verso}</small></td>{''.join(celle)}</tr>")
-    st.markdown(CSS_CONFRONTO + f"<table class='cr-conf'><thead><tr>{testa}</tr></thead>"
-                f"<tbody>{''.join(corpo)}</tbody></table>", unsafe_allow_html=True)
+        righe.append((codice, nome, escape(nome) + (f"<small>{escape(descrizione)}</small>" if descrizione else "")
+                      + f"<small>{verso}</small>", celle))
     if dati and ui_postit.attiva():
-        with st.container(key="panel_postit_confronto"):
-            c1, c2, c3 = st.columns([2, 2, 1], vertical_alignment="bottom")
-            nomi = {codice: nome for codice, nome, _ in cc.CONFRONTO}
-            kpi = c1.selectbox("Post-it sul KPI", list(nomi), format_func=nomi.get, key="postit_cr_kpi")
-            soc = c2.selectbox("Società", list(dati), format_func=kc.SOCIETA.get, key="postit_cr_soc")
-            ui_postit.pulsante(Chiave("credito", soc, kpi, *dati[soc][:2], nomi[kpi]), c3, "Apri i post-it")
+        # modalità post-it: righe di Streamlit, per avere il pulsante sotto ogni valore
+        st.markdown(CSS_CONFRONTO, unsafe_allow_html=True)
+        pesi = [1.7] + [1] * len(perimetro)
+        with st.container(key="cr_confp"):
+            with st.container(key="cr_confp_testa"):
+                for col, html in zip(st.columns(pesi), teste):
+                    col.markdown(f"<div class='cr-c{' n' if html == 'Indicatore' else ''}'>{html}</div>",
+                                 unsafe_allow_html=True)
+            for codice, nome, prima, celle in righe:
+                with st.container(key=f"cr_confp_{codice}"):
+                    cols = st.columns(pesi, vertical_alignment="center")
+                    cols[0].markdown(f"<div class='cr-c n'>{prima}</div>", unsafe_allow_html=True)
+                    for col, s, (classe, html) in zip(cols[1:], perimetro, celle):
+                        col.markdown(f"<div class='cr-c {classe}'>{html}</div>", unsafe_allow_html=True)
+                        if s in dati:
+                            ui_postit.pulsante(Chiave("credito", s, codice, *dati[s][:2], nome), col)
+    else:
+        st.markdown(
+            CSS_CONFRONTO + "<table class='cr-conf'><thead><tr>" + "".join(f"<th>{t}</th>" for t in teste)
+            + "</tr></thead><tbody>" + "".join(
+                f"<tr><td>{prima}</td>" + "".join(f"<td class='{classe}'>{html}</td>" if classe else f"<td>{html}</td>"
+                                                  for classe, html in celle) + "</tr>"
+                for _, _, prima, celle in righe) + "</tbody></table>", unsafe_allow_html=True)
     if len(dati) < len(perimetro):
         st.caption("Le società senza report mostrano «—»: il confronto è completo quando ci sono i file "
                    "di tutte, possibilmente dello stesso mese.")
@@ -742,8 +771,9 @@ def pagina_carica() -> None:
         "foglio <b>DASHBOARD</b> e, in forma aggregata, <b>DIFFIDE E SOSPENSIONI</b>, "
         "<b>PERFORMANCE AGENZIE</b> e i soli <b>totali</b> dell'<b>Aging</b> (clienti attivi e cessati). Nessun dato di cliente "
         "(codici, nomi, codici fiscali, POD) viene salvato; il foglio INSOLUTO SU PORTAFOGLIO non si apre. "
-        "Il mese del report è l'ultimo mese chiuso: il file del 02/12 è il report di novembre. Ricaricare "
-        "un mese crea una nuova versione, nulla si sovrascrive.</div>", unsafe_allow_html=True)
+        "Il mese del report è l'ultimo mese chiuso: il file del 02/12 è il report di novembre. Se ricarichi "
+        "un mese già presente, dopo una conferma i nuovi dati <b>sostituiscono</b> quelli mostrati; il "
+        "caricamento precedente resta nello storico.</div>", unsafe_allow_html=True)
     with st.container(key="panel_file"):
         st.markdown("<div class='mg-panel-title'>Nuovo caricamento</div>", unsafe_allow_html=True)
         file = st.file_uploader("Excel «KPI CREDITO» (.xlsx)", key="cr_file")
@@ -826,13 +856,10 @@ def _anteprima(imp: ci.CreditoImportato, nome_file: str, utente: str, perimetro:
         for a in imp.avvisi:
             st.warning(a)
         try:
-            gia = cd.versioni_esistenti(societa, anno, mese)
+            gia = cd.in_uso(societa, anno, mese)
         except Exception as e:  # noqa: BLE001
             st.error(f"📡 Impossibile controllare i caricamenti esistenti: {e}")
             return
-        if gia:
-            st.info(f"Per {kc.SOCIETA[societa]} · {cc.mese_lungo(anno, mese)} ci sono già {gia} caricamenti: "
-                    f"salvando crei la versione {gia + 1}, le precedenti restano nello storico.")
         righe = []
         for t in cc.TESSERE:
             for etichetta, codice in ((t.nome, t.codice), *t.righe):
@@ -848,7 +875,10 @@ def _anteprima(imp: ci.CreditoImportato, nome_file: str, utente: str, perimetro:
                    if imp.data_rif else f"{imp.n_valori} valori dal DASHBOARD")
         st.dataframe(pd.DataFrame(righe), hide_index=True, width="stretch", height=420)
         note = st.text_input("Nota (facoltativa)", key="cr_up_note")
-        if st.button("Conferma e salva", type="primary", key="cr_up_salva"):
+        confermato = ui_kpi.conferma_sostituzione(gia, f"{kc.SOCIETA[societa]} · {cc.mese_lungo(anno, mese)}",
+                                                  imp.sha256, f"cr_up_sost_{societa}_{anno}_{mese}")
+        if st.button("Sostituisci e salva" if gia else "Conferma e salva", type="primary", key="cr_up_salva",
+                     disabled=not confermato):
             try:
                 cid = cd.salva_caricamento(imp, societa, anno, mese, nome_file, utente, note)
             except Exception as e:  # noqa: BLE001
@@ -880,8 +910,10 @@ def _storico(ruolo: str, perimetro: list, utente: str) -> None:
             "File": reg["file_nome"], "Valori": reg["n_valori"], "Caricato da": reg["caricato_da"],
             "Caricato il": pd.to_datetime(reg["caricato_il"], utc=True).dt.tz_convert("Europe/Rome")
                               .dt.strftime("%d/%m/%Y %H:%M"),
-            "Stato": reg["annullato"].map({True: "annullato", False: "valido"}), "Note": reg["note"]})
+            "Stato": ui_kpi.stati_caricamenti(reg), "Note": reg["note"]})
         st.dataframe(vista, hide_index=True, width="stretch")
+        st.caption("«in uso» = i dati che il portale mostra per quel mese; «sostituito» = caricamento precedente "
+                   "dello stesso mese, conservato.")
         if ruolo != "admin":
             return
         validi = reg[~reg["annullato"]].set_index("id")
