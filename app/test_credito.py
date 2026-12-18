@@ -29,6 +29,8 @@ import kpi_dati
 import kpi_obiettivi as ko
 import ui_credito
 
+dp.senza_postit()
+
 
 def _imp(**k) -> ci.CreditoImportato:
     return ci.leggi(dp.workbook_credito(**k), "KPI CREDITO prova.xlsx")
@@ -126,8 +128,8 @@ def test_riservatezza():
     assert "Annullati" not in tutto, "della riga «Annullati N PDR su M» solo i due conteggi"
     assert (imp.valori["PDR_ANNULLATI_N"], imp.valori["PDR_N"]) == (3.0, 40.0)
     aging = [d for d in imp.dettaglio if d["foglio"] == ci.F_AGING]
-    assert {d["nome"] for d in aging} == {"Totale"}, "dall'Aging solo totali"
-    tot = {d["colonna"]: d["valore"] for d in aging}
+    assert {d["nome"] for d in aging} == {"Totale", "Clienti attivi", "Clienti cessati"}, "dall'Aging solo totali"
+    tot = {d["colonna"]: d["valore"] for d in aging if d["blocco"] == "totali"}
     assert tot["Clienti con scaduto"] == 2 and tot["Clienti con piano di rientro"] == 1
     assert tot["Scaduto Attuale"] == 15_500 and tot["30 gg"] == 3_000
     assert {d["foglio"] for d in imp.dettaglio} == {ci.F_DIFFIDE, ci.F_AGENZIE, ci.F_AGING}
@@ -503,7 +505,7 @@ def test_ripartizione_scaduto():
     """Insoluto per anzianità (riquadro «% Insoluto» del modulo KPI): 4 fasce
     che coprono tutto l'Aging e sommano ESATTAMENTE a 100,0%."""
     aging = [d for d in _imp().dettaglio if d["foglio"] == ci.F_AGING]
-    fasce = {cc.norm(d["colonna"]): d["valore"] for d in aging}
+    fasce = {cc.norm(d["colonna"]): d["valore"] for d in aging if d["blocco"] == "totali"}
     quote = cc.quote_scaduto(fasce)
     # 3.000 · 500 · 4.000 · 8.000 su 15.500: il decimo che manca va al resto più grande
     assert quote == [("Entro 30 gg", 0.194), ("30–60 gg", 0.032), ("60–90 gg", 0.258), ("Oltre 90 gg", 0.516)]
@@ -569,6 +571,76 @@ def test_confronto_con_il_mese_prima():
     assert ui_credito.modello(t, att, dict(att), [], 2026, 11)["delta"] == \
         ("= invariato vs report di ottobre", "neutro")
     print("OK - confronto con il mese prima: righe di dettaglio del Credito con variazione e verso, invariato")
+
+
+def test_aging_attivi_e_cessati():
+    """Tabella «AGING MIGRATION RATE»: ultima data comune di attivi e cessati;
+    il totale è la somma, attivi e cessati sono il suo dettaglio."""
+    def parti(imp):
+        return cc.parti_aging([(d["blocco"], d["colonna"], d["valore"]) for d in imp.dettaglio
+                               if d["foglio"] == ci.F_AGING])
+
+    imp = _imp()
+    p = parti(imp)
+    chiavi = [k for k, _ in cc.FASCE_AGING]
+    assert p["completo"] and [p["attivi"][k] for k in chiavi] == list(dp.AGING_ATTIVI)
+    assert [p["cessati"][k] for k in chiavi] == list(dp.AGING_CESSATI), "l'ultima data, né Delta né TOTALE"
+    assert p["totale"]["SCADUTOATTUALE"] == 40_000 and p["totale"]["OLTRE365GG"] == 18_000
+    assert {d["testo"] for d in imp.dettaglio if d["blocco"] in ("attivi", "cessati")} == {"2026-12-02"}
+    assert "999999" not in repr(imp.dettaglio), "i numeri vaganti a destra della tabella non si leggono"
+    # senza tabella: avviso e solo i clienti attivi (anche per i report già caricati)
+    imp = _imp(migrazione={})
+    p = parti(imp)
+    assert not p["completo"] and p["totale"] == p["attivi"] and not p["cessati"]
+    assert len(imp.avvisi) == 1 and "AGING MIGRATION RATE" in imp.avvisi[0], imp.avvisi
+    g1, g2, g3 = date(2026, 12, 1), date(2026, 12, 2), date(2026, 11, 27)
+    # i cessati fermi a una data prima: vale quella comune, e lo si dice
+    imp = _imp(migrazione={"ATTIVI": [(g1, dp.AGING_ATTIVI), (g2, (9, 9, 9, 9, 9, 9))],
+                           "CESSATI": [(g3, (1, 1, 1, 1, 1, 1)), (g1, dp.AGING_CESSATI)]})
+    assert parti(imp)["totale"]["SCADUTOATTUALE"] == 40_000 and "01/12/2026" in imp.avvisi[0], imp.avvisi
+    # nessuna data comune, o solo gli attivi: non si somma
+    for m in ({"ATTIVI": [(g2, dp.AGING_ATTIVI)], "CESSATI": [(g1, dp.AGING_CESSATI)]},
+              {"ATTIVI": [(g2, dp.AGING_ATTIVI)]}):
+        imp = _imp(migrazione=m)
+        assert not parti(imp)["completo"] and len(imp.avvisi) == 1, imp.avvisi
+    # attivi diversi dal foglio Aging: da controllare
+    imp = _imp(migrazione={"ATTIVI": [(g2, (1_000, 0, 0, 0, 0, 0))], "CESSATI": [(g2, dp.AGING_CESSATI)]})
+    assert any("foglio Aging dice 15.500 €" in a for a in imp.avvisi), imp.avvisi
+    # righe del pannello: totale, quote, variazioni solo tra perimetri uguali
+    pieno, solo = parti(_imp()), parti(_imp(migrazione={}))
+    righe = ui_credito.righe_aging(pieno)
+    assert [r["nome"] for r in righe] == ["Totale", *(n for _, n in cc.FASCE_AGING)]
+    assert (righe[0]["totale"], righe[0]["attivi"], righe[0]["cessati"]) == ("40.000 €", "15.500 €", "24.500 €")
+    assert righe[6]["quota"] == "45,0%" and righe[6]["barre"] == [3_000 / 18_000, 15_000 / 18_000]
+    assert "delta" not in ui_credito.righe_aging(pieno, solo)[0], "totale contro soli attivi: nessuna variazione"
+    assert ui_credito.righe_aging(pieno, pieno)[0]["delta"] == "="
+    negativo = cc.parti_aging([("attivi", "30 gg", -50.0), ("attivi", "oltre 365 gg", 100.0),
+                               ("cessati", "30 gg", 10.0)])
+    assert all(r["quota"] == "" for r in ui_credito.righe_aging(negativo)), "fascia negativa: niente quote"
+    assert ui_credito.righe_aging(negativo)[1]["barre"][0] == 0.0 and cc.parti_aging([])["totale"] == {}
+    html = branding.tabella_aging(righe)
+    assert html.count("<tr") == 8 and "di cui clienti cessati" in html
+    assert "cessati" not in branding.tabella_aging(ui_credito.righe_aging(solo), False)
+    # nelle pagine: Panoramica e Recupero
+    for pagina in ("moduli/credito_gazel.py", "moduli/credito_gazel_recupero.py"):
+        t = _testo(_pagina(pagina))
+        assert "Totale = clienti attivi + clienti cessati" in t and "24.500 €" in t and "40.000 €" in t, pagina
+    print("OK - aging: totale = attivi + cessati (tabella del DASHBOARD, ultima data comune), soli attivi se manca")
+
+
+def test_piani_di_rientro():
+    """Rate da pagare, pagate e rapporto: dal foglio delle diffide, nei due formati."""
+    assert ci.piani_rientro(_imp().dettaglio) == {"PDR_DA_PAGARE_EUR": 9_000.0, "PDR_PAGATO_EUR": 6_000.0,
+                                                  "PDR_PAGATO_PCT": 6_000 / 9_000}, "Gazel, senza «di cui» e «non pagate»"
+    assert ci.piani_rientro(_imp(diffide="periodo").dettaglio) == {
+        "PDR_DA_PAGARE_EUR": 8_000.0, "PDR_PAGATO_EUR": 2_000.0, "PDR_PAGATO_PCT": 0.25}, "LifeGate"
+    assert ci.piani_rientro([]) == {}
+    solo = [d for d in _imp().dettaglio if "pagato" not in d["nome"]]
+    assert ci.piani_rientro(solo) == {"PDR_DA_PAGARE_EUR": 9_000.0}
+    for pagina in ("moduli/credito_gazel.py", "moduli/credito_gruppo.py"):
+        t = _testo(_pagina(pagina))
+        assert all(ui_credito._t(x, "€") in t for x in (9_000, 6_000)) and "66,7%" in t and "agato su da pagare" in t, pagina
+    print("OK - piani di rientro: importo da pagare, pagato e rapporto, nella Panoramica e nel Confronto")
 
 
 def _df_credito(imp, societa="gazel"):
@@ -744,6 +816,8 @@ if __name__ == "__main__":
     test_catalogo()
     test_obiettivi_logica()
     test_ripartizione_scaduto()
+    test_aging_attivi_e_cessati()
+    test_piani_di_rientro()
     test_confronto_con_il_mese_prima()
     test_salvataggio()
     test_pagine()

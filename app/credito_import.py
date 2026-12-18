@@ -3,7 +3,9 @@ Lettura dell'Excel mensile «KPI CREDITO» (funzioni pure, nessun DB).
 
 Si leggono SOLO:
   * DASHBOARD                — i KPI (credito_catalogo.VOCI), ovunque stiano
-                               nel foglio: si cercano per etichetta;
+                               nel foglio: si cercano per etichetta; e la tabella
+                               «AGING MIGRATION RATE» (scaduto per fascia dei
+                               clienti attivi e dei cessati);
   * DIFFIDE E SOSPENSIONI    — il percorso del recupero, tutto aggregato;
   * PERFORMANCE AGENZIE      — insoluto e fatturato per agenzia e agente;
   * Aging <data>             — SOLO i totali per fascia e il numero di clienti:
@@ -235,6 +237,68 @@ def leggi_dashboard(g: list) -> tuple[dict, dict, list, list]:
     return valori, testi, mancanti, avvisi
 
 
+def _giorno(v) -> Optional[date]:
+    return v.date() if isinstance(v, datetime) else v if isinstance(v, date) else None
+
+
+def leggi_aging_clienti(g: list) -> tuple[list, list]:
+    """Scaduto per fascia dei clienti attivi e dei cessati, dalla tabella
+    «AGING MIGRATION RATE» del DASHBOARD: due blocchi (ATTIVI, CESSATI), ognuno
+    con la riga «Data | Scaduto Attuale | 30 gg | …» e una riga per data (più
+    «Delta» e «TOTALE», che si saltano). Vale la data più recente presente in
+    entrambi i blocchi. Si leggono solo numeri sotto le intestazioni note: nessun
+    testo esce da qui."""
+    inizio = next((r for r, riga in enumerate(g)
+                   if any(cc.norm(_testo(v)).startswith("AGINGMIGRATION") for v in riga)), None)
+    if inizio is None:
+        return [], ["Nel DASHBOARD non trovo la tabella «AGING MIGRATION RATE»: lo scaduto dei clienti "
+                    "cessati manca e il totale per fascia resta quello dei soli attivi."]
+    note = {"SCADUTOATTUALE", *(k for k, _ in cc.FASCE_AGING)}
+    per: dict = {"attivi": {}, "cessati": {}}             # blocco -> {data: (riga, {colonna: (nome, importo)})}
+    blocco, colonne = None, {}
+    for r in range(inizio + 1, len(g)):
+        prima = cc.norm(_testo(_cella(g, r, 0))).removeprefix("CLIENTI")
+        if prima in ("ATTIVI", "CESSATI"):
+            blocco, colonne = prima.lower(), {}
+            continue
+        if blocco is None:
+            continue
+        if any(cc.norm(_testo(v)) == "SCADUTOATTUALE" for v in g[r]):
+            colonne = {}
+            for c, v in enumerate(g[r]):
+                if cc.norm(_testo(v)) in note - {cc.norm(x) for x in colonne.values()}:
+                    colonne[c] = _testo(v)
+            continue
+        giorno = _giorno(_cella(g, r, 0))
+        if giorno and colonne:
+            valori = {c: (nome, _num(_cella(g, r, c))) for c, nome in colonne.items()}
+            if any(n is not None for _, n in valori.values()):
+                per[blocco][giorno] = (r, valori)
+    mancano = [b for b, d in per.items() if not d]
+    if mancano:
+        return [], [f"Tabella «AGING MIGRATION RATE» del DASHBOARD: non trovo i clienti {' e '.join(mancano)}. "
+                    "Il totale per fascia resta quello dei soli attivi."]
+    comuni = set(per["attivi"]) & set(per["cessati"])
+    if not comuni:
+        return [], ["Tabella «AGING MIGRATION RATE» del DASHBOARD: clienti attivi e cessati non hanno una "
+                    "data in comune, quindi non li sommo. Il totale per fascia resta quello dei soli attivi."]
+    giorno, avvisi = max(comuni), []
+    if giorno < max(*per["attivi"], *per["cessati"]):
+        avvisi.append(f"Tabella «AGING MIGRATION RATE»: uso il {giorno:%d/%m/%Y}, l'ultima data presente sia "
+                      "per gli attivi sia per i cessati.")
+    out = []
+    for nome_blocco, date_ in per.items():
+        r, valori = date_[giorno]
+        numeri = {cc.norm(nome): n for nome, n in valori.values()}
+        totale, fasce = numeri.pop("SCADUTOATTUALE", None), [n or 0.0 for n in numeri.values()]
+        if totale is not None and abs(totale - sum(fasce)) > 1:
+            avvisi.append(f"Tabella «AGING MIGRATION RATE», clienti {nome_blocco}: la somma delle fasce "
+                          f"({_eur(sum(fasce))}) non è lo scaduto attuale ({_eur(totale)}).")
+        out += [_riga(F_AGING, nome_blocco, r, "", f"Clienti {nome_blocco}", c, nome, round(n, 2),
+                      giorno.isoformat()) for c, (nome, n) in valori.items() if n is not None]
+    return out, avvisi
+
+
 # =============================================================================
 # Fogli di dettaglio
 # =============================================================================
@@ -428,6 +492,29 @@ def _in_blocco(dettaglio: list, foglio: str, blocco: str, nomi: tuple, colonna: 
     return None
 
 
+def piani_rientro(dettaglio: list) -> dict:
+    """Rate dei piani di rientro, dal foglio DIFFIDE E SOSPENSIONI: importo da
+    pagare, pagato e quanto del dovuto è stato pagato. Nomi diversi tra le
+    società: «Rate del mese – totale importo / pagato» (Gazel), «Rate 01/11–01/12:
+    importo da pagare / pagato (tutti i piani)» (LifeGate). {} se mancano."""
+    blocchi = _blocchi(dettaglio, F_DIFFIDE, "PIANI DI RIENTRO")
+    if not blocchi:
+        return {}
+    dovuto = pagato = None
+    for d in dettaglio:
+        n = cc.norm(d["nome"])
+        if (d["foglio"] != F_DIFFIDE or d["blocco"] != blocchi[-1] or d["valore"] is None
+                or d["colonna"] not in ("Importo", "Valore") or not n.startswith("RATE")):
+            continue
+        if dovuto is None and ("DAPAGARE" in n or "TOTALEIMPORTO" in n):
+            dovuto = float(d["valore"])
+        elif pagato is None and "PAGATO" in n and "NONPAGATO" not in n:
+            pagato = float(d["valore"])
+    out = {"PDR_DA_PAGARE_EUR": dovuto, "PDR_PAGATO_EUR": pagato,
+           "PDR_PAGATO_PCT": pagato / dovuto if dovuto and pagato is not None else None}
+    return {k: v for k, v in out.items() if v is not None}
+
+
 def _eur(x: float) -> str:
     return f"{x:,.0f} €".replace(",", ".")
 
@@ -471,6 +558,12 @@ def verifiche(valori: dict, dettaglio: list, testi: Optional[dict] = None) -> di
             confronta("diffide", valori.get(codice),
                       _in_blocco(dettaglio, F_DIFFIDE, diffide[i], ("Recuperato entro 15",), "Percentuale"),
                       0.0005, _pct, "Diffide e sospensioni")
+    attuale = {d["blocco"]: d["valore"] for d in dettaglio
+               if d["foglio"] == F_AGING and cc.norm(d["colonna"]) == "SCADUTOATTUALE"}
+    foglio, attivi = attuale.get("totali"), attuale.get("attivi")
+    if None not in (foglio, attivi) and abs(foglio - attivi) > 1:
+        out["aging_attivi"] = ("ko", f"scaduto dei clienti attivi {_eur(attivi)} nella tabella «AGING MIGRATION "
+                                     f"RATE», ma il foglio Aging dice {_eur(foglio)}")
     sospensioni = _blocchi(dettaglio, F_DIFFIDE, "SOSPENSIONI")
     if sospensioni and out.get("diffide", ("ok",))[0] == "ok":
         confronta("diffide", valori.get("SOSPENSIONE_PAG_PCT"),
@@ -578,6 +671,9 @@ def _leggi(wb, contenuto: bytes) -> CreditoImportato:
         avvisi += av
     else:
         avvisi.append("Manca il foglio Aging.")
+    righe, av = leggi_aging_clienti(g)
+    dettaglio += righe
+    avvisi += av
     for esito, testo in verifiche(valori, dettaglio, testi).values():
         if esito == "ko":
             avvisi.append(f"Controllo: {testo}.")

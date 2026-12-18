@@ -16,6 +16,8 @@ import kpi_commerciali as kx
 import kpi_dati
 import registro_moduli
 import ui_kpi
+import ui_postit
+from postit_dati import Chiave
 
 perimetro = st.session_state.get("perimetro") or []
 
@@ -100,6 +102,8 @@ for scheda, (foglio, etichetta) in zip(schede, kx.FOGLI.items()):
                                icon=":material/download:", key=f"dc_dl_{codice}")
             for blocco in kx.TITOLO_BLOCCO:
                 _mostra(foglio, blocco)
+            ui_postit.pannello(st, Chiave("kpi", societa, f"P_{codice.upper()}", anno, mese,
+                                          f"Dati commerciali · {etichetta}"))
         if not tutti[tutti["foglio"] == foglio].empty:
             st.download_button(f"Scarica lo storico · tutti i mesi ({len(mesi)})",
                                kx.excel_storico(tutti, foglio),

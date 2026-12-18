@@ -61,16 +61,16 @@ def carica_caricamenti(societa: str | None = None) -> pd.DataFrame:
     return pd.DataFrame(righe, columns=COLONNE_CARICAMENTI)
 
 
-COLONNE_AGING = ["anno", "mese", "data_rif", "colonna", "valore"]
+COLONNE_AGING = ["anno", "mese", "data_rif", "blocco", "colonna", "valore"]
 
 
 @st.cache_data(ttl=300, show_spinner=False)
 def carica_aging(societa: str) -> pd.DataFrame:
-    """Solo i totali dell'Aging (una riga per fascia e mese): è quel che serve
-    al riquadro «% Insoluto» del modulo KPI, senza agenzie né agenti."""
+    """Solo i totali dell'Aging (una riga per blocco, fascia e mese): è quel che
+    serve al riquadro «% Insoluto» del modulo KPI, senza agenzie né agenti."""
     righe = db.query(
         f"SELECT {', '.join(COLONNE_AGING)} FROM public.credito_dettaglio_correnti "
-        "WHERE societa = %s AND foglio = %s ORDER BY anno, mese, posizione",
+        "WHERE societa = %s AND foglio = %s ORDER BY anno, mese, blocco, posizione",
         (societa, ci.F_AGING), base=BASE)
     df = pd.DataFrame(righe, columns=COLONNE_AGING)
     df["valore"] = pd.to_numeric(df["valore"], errors="coerce").astype(float)
@@ -80,27 +80,34 @@ def carica_aging(societa: str) -> pd.DataFrame:
 
 
 def scegli_ripartizione(aging: pd.DataFrame, anno: int, mese: int) -> dict | None:
-    """Ripartizione dello scaduto per anzianità per il report KPI (anno, mese):
-    l'Aging del report Credito dello stesso mese o, se manca, del mese prima
-    (mai più vecchio: sarebbe un'altra fotografia). Pura.
-    -> {"quote": [(fascia, quota)], "anno", "mese", "data_rif", "prima"} o
-    None; "prima" = le quote dell'Aging del mese precedente a quello scelto
-    ({"quote", "anno", "mese"}) o None, per la variazione di ogni fascia."""
-    def _quote(a, m):
+    """Ripartizione dello scaduto TOTALE (clienti attivi + cessati) per anzianità
+    per il report KPI (anno, mese): l'Aging del report Credito dello stesso mese
+    o, se manca, del mese prima (mai più vecchio: sarebbe un'altra fotografia). Pura.
+    -> {"quote": [(fascia, quota)] o None se una fascia è negativa (le quote non
+    avrebbero senso), "importi": [(fascia, euro)], "totale": euro, "completo":
+    False se ci sono solo i clienti attivi, "anno", "mese", "data_rif", "prima"}
+    o None; "prima" = le quote dell'Aging del mese precedente a quello scelto
+    ({"quote", "anno", "mese"}) o None, per la variazione di ogni fascia: solo
+    tra perimetri uguali (totale con totale, soli attivi con soli attivi)."""
+    def _leggi(a, m):
         sel = aging[(aging["anno"] == a) & (aging["mese"] == m)]
-        if sel.empty:
-            return None, None
-        fasce = {cc.norm(r.colonna): float(r.valore) for r in sel.itertuples() if not pd.isna(r.valore)}
+        parti = parti_aging(sel)
+        importi = cc.importi_scaduto(parti["totale"])
+        if importi is None or not any(x for _, x in importi):
+            return None
         data = sel.iloc[0]["data_rif"]
-        return cc.quote_scaduto(fasce), None if pd.isna(data) else pd.Timestamp(data)
+        return {"quote": cc.quote_scaduto(parti["totale"]), "importi": importi,
+                "totale": sum(x for _, x in importi), "completo": parti["completo"], "anno": a, "mese": m,
+                "data_rif": None if pd.isna(data) else pd.Timestamp(data)}
 
     for a, m in ((anno, mese), cc.sposta(anno, mese, -1)):
-        quote, data = _quote(a, m)
-        if quote:
-            pa, pm = cc.sposta(a, m, -1)
-            prima = _quote(pa, pm)[0]
-            return {"quote": quote, "anno": a, "mese": m, "data_rif": data,
-                    "prima": {"quote": prima, "anno": pa, "mese": pm} if prima else None}
+        rip = _leggi(a, m)
+        if rip:
+            prima = _leggi(*cc.sposta(a, m, -1))
+            confrontabile = (prima and prima["quote"] and rip["quote"]
+                             and prima["completo"] == rip["completo"])
+            rip["prima"] = {k: prima[k] for k in ("quote", "anno", "mese")} if confrontabile else None
+            return rip
     return None
 
 
@@ -216,6 +223,12 @@ def annulla_caricamento(caricamento_id: int, utente: str) -> None:
 
 def mesi(df: pd.DataFrame) -> list[tuple[int, int]]:
     return sorted({(int(a), int(m)) for a, m in zip(df["anno"], df["mese"])})
+
+
+def parti_aging(sel: pd.DataFrame) -> dict:
+    """credito_catalogo.parti_aging sulle righe Aging di UN report."""
+    return cc.parti_aging([(r.blocco, r.colonna, None if pd.isna(r.valore) else float(r.valore))
+                           for r in sel.itertuples()])
 
 
 def mappa(df: pd.DataFrame, anno: int, mese: int) -> tuple[dict, dict]:

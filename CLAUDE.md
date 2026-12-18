@@ -80,10 +80,25 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
   lo stesso caricamento dei KPI in `kpi_commerciali` (formato lungo, migrazione `kpi005`; per le analisi la
   vista `kpi_commerciali_correnti`). La riga TOTALE è un blocco a parte. Gli altri fogli, compresi quelli con i
   dati dei clienti (SWITCH OUT CON CAUS, CRM FORNITURE…), **non si leggono**. Un Excel per foglio + storico di tutti i mesi.
+- **Aging attivi / cessati / totale** (17/12/2026): il foglio Aging ha i soli clienti ATTIVI; gli attivi e i
+  CESSATI per fascia stanno nella tabella «AGING MIGRATION RATE» del DASHBOARD (`credito_import.leggi_aging_clienti`:
+  ultima data comune ai due blocchi, solo numeri sotto le intestazioni note). In `credito_dettaglio` sono i blocchi
+  `totali` (foglio Aging), `attivi`, `cessati`; `credito_catalogo.parti_aging` li unisce: **totale = attivi +
+  cessati**, mostrato in Panoramica e Recupero con i due come dettaglio. Un report salvato prima non ha i cessati
+  (`completo` = False): resta «Solo clienti attivi» finché non si ricarica il file. Variazioni solo tra perimetri
+  uguali; con una fascia negativa niente quote.
+- **Piani di rientro**: rate da pagare, pagate e loro rapporto vengono dal foglio DIFFIDE E SOSPENSIONI
+  (`credito_import.piani_rientro`), calcolati a video dal dettaglio salvato: riquadro e Confronto.
+- **Post-it sui KPI** (`postit_dati.py`, `ui_postit.py`, tabella `kpi_postit`, migrazione `kpi009`): commento su un KPI
+  di una società, modulo e mese del report. Lo legge chi vede il KPI; lo scrive solo chi ha `kpi_utenti.postit`
+  (colonna «Post-it» in Utenti e accessi), accendendo **Modalità post-it** nel menu laterale. Il permesso si verifica
+  nell'INSERT/UPDATE stesso. Si toglie senza cancellare. Pagina nuova: `vm["chiave_postit"]` per i riquadri,
+  `ui_postit.pannello` per i pannelli. Nei test delle pagine: `dati_prova.senza_postit()`.
 - **Insoluto per anzianità**: il riquadro «% Insoluto» (KPI, Livello I) mostra una barra al 100% con 4 fasce
   (entro 30, 30–60, 60–90, oltre 90 gg; `credito_catalogo.FASCE_INSOLUTO`, quote arrotondate in modo che la somma
   sia esattamente 100,0%). I dati sono i **soli totali dell'Aging del modulo Credito** (`credito_dati.carica_aging`
-  → `ripartizione_scaduto`): vale il report Credito dello stesso mese del report KPI o, se manca, del mese prima;
+  → `ripartizione_scaduto`) e le quote sono sullo scaduto **totale** (attivi + cessati; importi al posto delle quote se
+  una fascia è negativa): vale il report Credito dello stesso mese del report KPI o, se manca, del mese prima;
   altrimenti resta una nota. È l'unico punto in cui il modulo KPI legge tabelle `credito_*` (solo percentuali).
 - **Confronto con il mese prima** (KPI e Credito): ogni riquadro ha la riga «▲/▼ … vs <mese>» («= invariato» se
   uguale). Per i flussi da inizio anno il confronto è tra i valori dei SOLI mesi (`ui_kpi._solo_mese`, per mese di
@@ -98,7 +113,7 @@ di ogni società (stessi KPI per tutte), caricato in app da admin e caricatori (
 - **Gas in Smc**: nel riquadro «Energia venduta» sotto i MWh del gas c'è l'equivalente in Smc, con il PCS
   convenzionale ARERA 0,03852 GJ/Smc (`kpi_catalogo.SMC_PER_MWH` ≈ 93,46 Smc/MWh); il dato salvato resta in MWh.
 - Test del portale: `test_kpi.py`, `test_commerciali.py`, `test_moduli.py` (accessi), `test_utenti.py`, `test_formato.py`,
-  `test_shell_smoke.py`, `test_credito.py`; Excel fittizi in `dati_prova.workbook_kpi` e `dati_prova.workbook_credito`.
+  `test_shell_smoke.py`, `test_credito.py`, `test_postit.py`; Excel fittizi in `dati_prova.workbook_kpi` e `dati_prova.workbook_credito`.
 
 ## Comandi (dalla cartella `app/`, con il python della venv)
 

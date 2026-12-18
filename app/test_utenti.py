@@ -13,7 +13,10 @@ from streamlit.testing.v1 import AppTest
 
 import auth
 import config
+import dati_prova as dp
 import utenti
+
+dp.senza_postit()
 
 UTC = dt.timezone.utc
 SCADE = dt.datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
@@ -71,11 +74,11 @@ def test_token_ed_email():
 
 
 def _righe():
-    return [{"username": "Daniele", "nome": "Dario Esempio", "email": "", "admin_gruppo": True,
+    return [{"username": "Daniele", "nome": "Dario Esempio", "email": "", "admin_gruppo": True, "postit": True,
              "moduli": {"kpi": {"ruolo": "admin", "societa": []}}, "attivo": True, "ha_password": True, "created_at": None,
              "scade_il": None, "usato_il": None, "annullato": None, "email_inviata": None,
              "invito_il": None},
-            {"username": "Lucia", "nome": "Lucia Bianchi", "email": "lucia@gazel.it", "admin_gruppo": False,
+            {"username": "Lucia", "nome": "Lucia Bianchi", "email": "lucia@gazel.it", "admin_gruppo": False, "postit": False,
              "moduli": {"kpi": {"ruolo": "lettore", "societa": ["gazel"]}}, "attivo": True, "ha_password": False, "created_at": None,
              "scade_il": SCADE, "usato_il": None, "annullato": False, "email_inviata": True,
              "invito_il": None}]
@@ -146,6 +149,7 @@ def test_pagina_utenti():
     assert not at.exception, [str(e.value)[:300] for e in at.exception]
     assert creati and creati[0][:5] == ("MarioRossi", "Mario Rossi", "mario@gazel.it",
                                         {"kpi": {"ruolo": "lettore", "societa": ["gazel"]}}, False)
+    assert creati[0][6] is False, "i post-it si abilitano solo con la spunta"
     assert inviati and inviati[0][0] == "mario@gazel.it" and "?invito=tok123" in inviati[0][2]
     assert "KPI: Lettore · Gazel" in inviati[0][2] and "Credito" not in inviati[0][2]
     assert any("creato" in str(s.value) and "Email inviata" in str(s.value) for s in at.success)

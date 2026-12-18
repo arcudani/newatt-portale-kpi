@@ -34,6 +34,8 @@ import kpi_dati
 import kpi_obiettivi as ko
 import registro_moduli
 import ui_kpi
+import ui_postit
+from postit_dati import Chiave
 
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -235,6 +237,10 @@ def pagina_panoramica(societa: str) -> None:
     quanti = min(ui_kpi.MESI_ANDAMENTO, (anno - caricati[0][0]) * 12 + mese - caricati[0][1] + 1)
     mesi_fino = [cc.sposta(anno, mese, -i) for i in range(quanti - 1, -1, -1)]
     mappe = {x: cd.mappa(df, *x)[0] for x in caricati}
+    # rate dei piani di rientro (da pagare, pagate, rapporto): dal foglio delle diffide
+    valori.update(ci.piani_rientro(dettaglio))
+    if precedenti:
+        precedente.update(ci.piani_rientro(cd.righe_dettaglio(det, *precedenti[-1])))
     obiettivi = cd.obiettivi_anno(societa, anno)
     # «Clienti con SDD» si prende dal modulo KPI, non da questo file. I due moduli
     # si incontrano sul mese di cui parla il dato: il report del Credito di
@@ -272,11 +278,12 @@ def pagina_panoramica(societa: str) -> None:
                     vm["note"] = [n for n in vm["note"] if "foglio DASHBOARD" not in n]
                     vm["note"].append("Non caricato: manca sia nel modulo KPI "
                                       "sia nel file del Credito.")
+            vm["chiave_postit"] = Chiave("credito", societa, t.codice, anno, mese, vm["nome"])
             voci.append((f"cr_{societa}_{t.codice}", vm, None))
         ui_kpi._fascia(f"cr_{societa}_{i}", famiglia, i, voci)
     if avviso_sdd:
         st.caption(avviso_sdd)
-    _aging(det, anno, mese, f"pan_{societa}")
+    _aging(det, anno, mese, societa, "pan")
     st.caption("KPI del foglio DASHBOARD dell'Excel «KPI CREDITO». Il report di un mese è l'ultimo mese "
                "chiuso (M-1 nel file). ✓ = valore del DASHBOARD verificato con il foglio da cui viene; "
                "⚠ = da controllare nel file. Il confronto è con il report del mese prima, anche "
@@ -291,41 +298,70 @@ def pagina_panoramica(societa: str) -> None:
 # Aging
 # =============================================================================
 
-def _fasce(det: pd.DataFrame, anno: int, mese: int) -> dict:
+def _fasce(det: pd.DataFrame, anno: int, mese: int) -> tuple[dict, dict]:
+    """(parti dell'Aging: totale / attivi / cessati, conteggi di clienti) di un report."""
     sel = det[(det["anno"] == anno) & (det["mese"] == mese) & (det["foglio"] == ci.F_AGING)]
-    return {cc.norm(r.colonna): r.valore for r in sel.itertuples()}
+    conteggi = {cc.norm(r.colonna): r.valore for r in sel.itertuples() if cc.norm(r.colonna).startswith("CLIENTI")}
+    return cd.parti_aging(sel), conteggi
 
 
-def _aging(det: pd.DataFrame, anno: int, mese: int, chiave: str) -> None:
-    attuale = _fasce(det, anno, mese)
-    if not attuale:
-        return
+def righe_aging(parti: dict, prima: Optional[dict] = None) -> list[dict]:
+    """Righe per branding.tabella_aging: il totale e poi ogni fascia, con i
+    clienti attivi e cessati come dettaglio. Le variazioni sul mese prima solo
+    tra perimetri uguali; le quote solo se nessuna fascia è negativa."""
+    tot, att, ces = parti["totale"], parti["attivi"], parti["cessati"]
+    fasce = [(k, nome) for k, nome in cc.FASCE_AGING if k in tot]
+    if not fasce:
+        return []
+    somma = tot.get("SCADUTOATTUALE", sum(tot[k] for k, _ in fasce))
+    con_quote = somma > 0 and all(tot[k] >= 0 for k, _ in fasce)
+    mx = max([max(att.get(k, 0.0), 0.0) + max(ces.get(k, 0.0), 0.0) for k, _ in fasce] + [1.0])
+    vecchio = prima["totale"] if prima and prima["completo"] == parti["completo"] else {}
+
+    def euro(v):           # per intero: con i k€ arrotondati attivi + cessati non darebbe il totale
+        return "—" if v is None else f"{fmt.numero(v)} €"
+
+    def riga(k, nome, v, forte):
+        r = {"nome": nome, "forte": forte, "totale": euro(v), "attivi": euro(att.get(k)),
+             "cessati": euro(ces.get(k)), "quota": fmt.pct(v / somma) if con_quote else ""}
+        if not forte:
+            r["barre"] = [max(x.get(k, 0.0), 0.0) / mx for x in (att, ces)]
+        if vecchio.get(k) is not None:
+            d = v - vecchio[k]
+            if abs(d) < 0.5:
+                r["delta"], r["tono"] = "=", "neutro"
+            else:
+                r["delta"] = f"{'▲' if d > 0 else '▼'} {_t(abs(d), '€')}"
+                r["tono"] = "cattivo" if d > 0 else "buono"
+        return r
+
+    return [riga("SCADUTOATTUALE", "Totale", somma, True), *(riga(k, n, tot[k], False) for k, n in fasce)]
+
+
+def _aging(det: pd.DataFrame, anno: int, mese: int, societa: str, pagina: str) -> None:
+    parti, conteggi = _fasce(det, anno, mese)
     prec_mesi = [x for x in cd.mesi(det[det["foglio"] == ci.F_AGING]) if x < (anno, mese)]
-    prima = _fasce(det, *prec_mesi[-1]) if prec_mesi else {}
-    totale = attuale.get("SCADUTOATTUALE") or sum(attuale.get(k, 0) or 0 for k, _ in cc.FASCE_AGING)
-    clienti, piani = attuale.get("CLIENTICONSCADUTO"), attuale.get("CLIENTICONPIANODIRIENTRO")
-    sotto = f"Totale {_t(totale, '€')}"
+    prima = _fasce(det, *prec_mesi[-1])[0] if prec_mesi else None
+    righe = righe_aging(parti, prima)
+    if not righe:
+        return
+    completo = parti["completo"]
+    confronto = bool(prima) and prima["completo"] == completo
+    sotto = "Totale = clienti attivi + clienti cessati" if completo else "Solo clienti attivi"
+    clienti, piani = conteggi.get("CLIENTICONSCADUTO"), conteggi.get("CLIENTICONPIANODIRIENTRO")
     if clienti:
-        sotto += f" · {fmt.numero(clienti)} clienti con scaduto"
-    if piani:
-        sotto += f", {fmt.numero(piani)} con piano di rientro"
-    sotto += (f" · variazione rispetto al report di {cc.MESI_IT[prec_mesi[-1][1] - 1]}" if prima
-              else " · dal secondo mese caricato: variazione rispetto al mese prima")
-    blu = ["#C9CEEB", "#9BA5DA", "#6C7BC4", "#4A5BAE", "#354697", "#1E2654"]   # scala di un solo colore
-    righe, mx = [], max([attuale.get(k) or 0 for k, _ in cc.FASCE_AGING] + [1])
-    for (k, nome), colore in zip(cc.FASCE_AGING, blu):
-        v = attuale.get(k)
-        if v is None:
-            continue
-        r = {"nome": nome, "valore": f"{_t(v, '€')} · {fmt.pct(v / totale if totale else None)}",
-             "quota": v / mx, "colore": colore}
-        if prima.get(k) is not None:
-            d = v - prima[k]
-            r["delta"] = f"{'▲' if d > 0 else '▼'} {_t(abs(d), '€')}"
-            r["tono"] = "cattivo" if d > 0 else "buono"
-        righe.append(r)
-    box = _pannello(f"aging_{chiave}", "Aging dello scaduto", sotto)
-    box.markdown(branding.barre(righe), unsafe_allow_html=True)
+        sotto += f" · {fmt.numero(clienti)} clienti attivi con scaduto"
+        sotto += f", {fmt.numero(piani)} con piano di rientro" if piani else ""
+    if confronto:
+        sotto += f" · variazione rispetto al report di {cc.MESI_IT[prec_mesi[-1][1] - 1]}"
+    box = _pannello(f"aging_{pagina}_{societa}", "Aging dello scaduto", sotto)
+    box.markdown(branding.tabella_aging(righe, completo), unsafe_allow_html=True)
+    if not completo:
+        box.caption("Questo report contiene solo lo scaduto dei clienti attivi: i cessati e il totale compaiono "
+                    "ricaricando il file «KPI CREDITO» del mese (tabella «AGING MIGRATION RATE» del DASHBOARD).")
+    if any(parti["totale"].get(k, 0) < 0 for k, _ in cc.FASCE_AGING):
+        box.caption("Nel file una o più fasce sono negative: la quota sul totale non si calcola.")
+    ui_postit.pannello(box, Chiave("credito", societa, "P_AGING", anno, mese, "Aging dello scaduto"))
 
 
 # =============================================================================
@@ -395,6 +431,7 @@ def pagina_recupero(societa: str) -> None:
             box.caption(LEGENDA_OBIETTIVI)
     if verifiche.get("recovery_m1"):
         box.warning(f"Da controllare nel file: {verifiche['recovery_m1'][1]}.")
+    ui_postit.pannello(box, Chiave("credito", societa, "P_RECOVERY", anno, mese, "Recovery rate"))
 
     # ---- diffide, sospensioni, piani di rientro
     d = det[(det["anno"] == anno) & (det["mese"] == mese) & (det["foglio"] == ci.F_DIFFIDE)]
@@ -421,7 +458,9 @@ def pagina_recupero(societa: str) -> None:
             c1.dataframe(pd.DataFrame(tab).fillna(""), hide_index=True, width="stretch")
             if barre:
                 c2.markdown(branding.barre(barre), unsafe_allow_html=True)
-    _aging(det, anno, mese, f"rec_{societa}")
+    ui_postit.pannello(box, Chiave("credito", societa, "P_DIFFIDE", anno, mese,
+                                   "Diffide, sospensioni e piani di rientro"))
+    _aging(det, anno, mese, societa, "rec")
 
 
 # =============================================================================
@@ -509,11 +548,13 @@ def pagina_agenzie(societa: str) -> None:
                 .properties(height=28 * len(top) + 30))
         box.altair_chart(graf, width="stretch")
         box.dataframe(agenzie, hide_index=True, width="stretch", column_config=_config_agenzie(agenzie))
+    ui_postit.pannello(box, Chiave("credito", societa, "P_AGENZIE", anno, mese, "Agenzie"))
     box = _pannello(f"agt_{societa}", "Agenti")
     scelte = ["Tutte le agenzie", *sorted(agenti["Agenzia"].unique())] if not agenti.empty else []
     filtro = box.selectbox("Agenzia", scelte, key=f"cr_filtro_ag_{societa}") if scelte else None
     vista = agenti if not filtro or filtro == scelte[0] else agenti[agenti["Agenzia"] == filtro]
     box.dataframe(vista, hide_index=True, width="stretch", column_config=_config_agenzie(vista), height=420)
+    ui_postit.pannello(box, Chiave("credito", societa, "P_AGENTI", anno, mese, "Agenti"))
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
         agenzie.to_excel(xw, sheet_name="Agenzie", index=False)
@@ -566,9 +607,23 @@ CSS_CONFRONTO = """<style>
 .cr-conf td b { font-size:18px; font-weight:700; color:var(--mg-ink); }
 .cr-conf td small { display:block; font-size:11.5px; color:var(--mg-mut); }
 .cr-conf .nd { color:#9AA1B5; }
+.cr-conf .det { margin-top:6px; padding-top:6px; border-top:1px dashed var(--mg-line); display:flex;
+  flex-direction:column; gap:2px; font-size:12.5px; color:var(--mg-mut); }
+.cr-conf .mg-post { margin-top:8px; min-width:150px; white-space:normal; }
+.cr-conf .det b { font-size:12.5px; margin-left:6px; }
 .cr-conf .top { display:inline-block; margin-left:8px; font-size:11px; font-weight:700; padding:2px 8px;
   border-radius:999px; background:var(--mg-ok-bg); color:var(--mg-ok); vertical-align:middle; }
 </style>"""
+
+
+def _rate_pdr(valori: dict) -> str:
+    """Dettaglio dei piani di rientro nel confronto: da pagare, pagato, rapporto."""
+    righe = [(nome, codice) for nome, codice in (("Da pagare", "PDR_DA_PAGARE_EUR"), ("Pagato", "PDR_PAGATO_EUR"),
+                                                 ("Pagato su da pagare", "PDR_PAGATO_PCT"))
+             if valori.get(codice) is not None]
+    return ("<div class='det'>" + "".join(
+        f"<span>{escape(nome)} <b>{escape(_t(valori[codice], cc.voce(codice).unita))}</b></span>"
+        for nome, codice in righe) + "</div>") if righe else ""
 
 
 def pagina_confronto(perimetro: list) -> None:
@@ -593,6 +648,10 @@ def pagina_confronto(perimetro: list) -> None:
             valori_s["SDD_PCT"], sdd_vecchi[s] = _sdd_valore(sdd, a, m, valori_s.get("SDD_PCT"))
             if avviso_sdd:
                 avvisi_sdd.append(avviso_sdd)
+            try:                # rate dei piani di rientro: dettaglio sotto la percentuale
+                valori_s.update(ci.piani_rientro(cd.righe_dettaglio(cd.carica_dettaglio(s), a, m)))
+            except Exception:  # noqa: BLE001 — senza dettaglio il confronto resta valido
+                pass
             dati[s] = (a, m, valori_s, cd.obiettivi_anno(s, a))
     testa = "<th>Indicatore</th>" + "".join(
         f"<th>{ui_kpi._logo_societa(s).replace('margin-bottom:12px', 'margin-bottom:6px')}"
@@ -620,19 +679,29 @@ def pagina_confronto(perimetro: list) -> None:
                    else cc.testo_rif(voce.rif, *dati[s][:2]))
             segno = _segno(v, dati[s][3], codice)
             con_obiettivi = con_obiettivi or segno is not None
-            celle.append("<td class='nd'>—</td>" if v is None else
+            # gli stessi post-it della Panoramica della società
+            note = branding.postit(ui_postit.voci(Chiave("credito", s, codice, *dati[s][:2])))
+            celle.append(f"<td class='nd'>—{note}</td>" if v is None else
                          "<td><b>" + (branding.freccia_obiettivo(*segno) if segno else "")
                          + f"{escape(_t(v, u))}</b>"
                          + ("<span class='top'>migliore</span>" if s == migliore else "")
                          + f"<small>{escape(rif)}"
                          + (f" · obiettivo {escape(_testo_obiettivo(cc.obiettivo_di(dati[s][3], codice), u))}"
-                            if segno else "") + "</small></td>")
+                            if segno else "") + "</small>"
+                         + (_rate_pdr(dati[s][2]) if codice == "PDR_DEFAULT_PCT" else "") + note + "</td>")
         verso = "più alto è meglio" if direzione > 0 else "più basso è meglio"
         corpo.append(f"<tr><td>{escape(nome)}"
                      + (f"<small>{escape(descrizione)}</small>" if descrizione else "")
                      + f"<small>{verso}</small></td>{''.join(celle)}</tr>")
     st.markdown(CSS_CONFRONTO + f"<table class='cr-conf'><thead><tr>{testa}</tr></thead>"
                 f"<tbody>{''.join(corpo)}</tbody></table>", unsafe_allow_html=True)
+    if dati and ui_postit.attiva():
+        with st.container(key="panel_postit_confronto"):
+            c1, c2, c3 = st.columns([2, 2, 1], vertical_alignment="bottom")
+            nomi = {codice: nome for codice, nome, _ in cc.CONFRONTO}
+            kpi = c1.selectbox("Post-it sul KPI", list(nomi), format_func=nomi.get, key="postit_cr_kpi")
+            soc = c2.selectbox("Società", list(dati), format_func=kc.SOCIETA.get, key="postit_cr_soc")
+            ui_postit.pulsante(Chiave("credito", soc, kpi, *dati[soc][:2], nomi[kpi]), c3, "Apri i post-it")
     if len(dati) < len(perimetro):
         st.caption("Le società senza report mostrano «—»: il confronto è completo quando ci sono i file "
                    "di tutte, possibilmente dello stesso mese.")
@@ -671,7 +740,7 @@ def pagina_carica() -> None:
     st.markdown(
         "<div class='mg-dom'>Carica l'Excel «KPI CREDITO» del mese di una società. Il portale legge il "
         "foglio <b>DASHBOARD</b> e, in forma aggregata, <b>DIFFIDE E SOSPENSIONI</b>, "
-        "<b>PERFORMANCE AGENZIE</b> e i soli <b>totali</b> dell'<b>Aging</b>. Nessun dato di cliente "
+        "<b>PERFORMANCE AGENZIE</b> e i soli <b>totali</b> dell'<b>Aging</b> (clienti attivi e cessati). Nessun dato di cliente "
         "(codici, nomi, codici fiscali, POD) viene salvato; il foglio INSOLUTO SU PORTAFOGLIO non si apre. "
         "Il mese del report è l'ultimo mese chiuso: il file del 02/12 è il report di novembre. Ricaricare "
         "un mese crea una nuova versione, nulla si sovrascrive.</div>", unsafe_allow_html=True)

@@ -41,7 +41,7 @@ if not utenti.email_configurata():
 
 
 def _svuota_cache_auth() -> None:
-    for f in (auth.load_credentials, auth._profilo, auth._canonical_username):
+    for f in (auth.load_credentials, auth._profilo, auth._canonical_username, auth._postit):
         f.clear()
 
 
@@ -94,13 +94,16 @@ with st.container(key="panel_nuovo_utente"):
                 scelti[m.codice] = {"ruolo": ruolo, "societa": list(NOMI_SOCIETA) if tutto else societa}
     gruppo = st.checkbox("Amministratore di gruppo", value=False, key="ut_gruppo",
                          help="Gestisce utenti e accessi di tutti i moduli. Non dà da solo l'accesso ai moduli.")
+    postit = st.checkbox("Può scrivere post-it sui KPI", value=False, key="ut_postit",
+                         help="Aggiunge commenti ai KPI dei moduli e delle società che vede. Li leggono tutti "
+                              "quelli che vedono lo stesso KPI.")
     if st.button("Crea utente e invia l'email", type="primary", key="ut_crea"):
         errori = utenti.valida_nuovo(username, nome, email, scelti, gruppo, per_username)
         for err in errori:
             st.error(err)
         if not errori:
             try:
-                token, scade = utenti.crea_utente(username, nome, email, scelti, gruppo, io)
+                token, scade = utenti.crea_utente(username, nome, email, scelti, gruppo, io, postit)
             except Exception as e:  # noqa: BLE001
                 st.error(f"**Utente non creato**, nessuna modifica salvata: {e}")
             else:
@@ -110,7 +113,7 @@ with st.container(key="panel_nuovo_utente"):
                 st.session_state["ut_esito_nuovo"] = {
                     "ok": inviata, "msg": f"Utente **{nuovo['username']}** creato. {msg}",
                     "link": None if inviata else utenti.link_invito(token)}
-                for k in ("ut_nome", "ut_username", "ut_email", "ut_gruppo",
+                for k in ("ut_nome", "ut_username", "ut_email", "ut_gruppo", "ut_postit",
                           *(f"ut_{x}_{c}" for c in mp.CODICI for x in ("on", "ruolo", "tutto", "societa"))):
                     st.session_state.pop(k, None)
                 _svuota_cache_auth()
@@ -130,7 +133,7 @@ with st.container(key="panel_utenti"):
             # «tutto il gruppo» (vuoto in DB) si vede con tutte le società spuntate
             x[f"{m.nome} · società"] = ([s for s in kc.ORDINE_SOCIETA
                                          if not acc["societa"] or s in acc["societa"]] if acc else [])
-        return {**x, "Gruppo": bool(r["admin_gruppo"]), "Attivo": bool(r["attivo"]),
+        return {**x, "Gruppo": bool(r["admin_gruppo"]), "Post-it": bool(r["postit"]), "Attivo": bool(r["attivo"]),
                 "Accesso": utenti.stato_accesso(bool(r["ha_password"]), r if r.get("scade_il") else None),
                 "Email": r["email"]}
 
@@ -152,6 +155,8 @@ with st.container(key="panel_utenti"):
             **config_moduli,
             "Gruppo": st.column_config.CheckboxColumn("Gruppo", width=62,
                                                       help="Amministratore di gruppo: gestisce utenti e accessi"),
+            "Post-it": st.column_config.CheckboxColumn("Post-it", width=62, help="Può scrivere post-it sui KPI dei "
+                                                       "moduli e delle società che vede"),
             "Attivo": st.column_config.CheckboxColumn("Attivo", width=56, help="Disattivo = non può più entrare"),
             "Accesso": st.column_config.TextColumn("Accesso", width=150),
             "Email": st.column_config.TextColumn("Email", width=200),
@@ -184,7 +189,7 @@ with st.container(key="panel_utenti"):
             errori.append("Non puoi toglierti da solo il ruolo di amministratore di gruppo o disattivarti.")
         modifiche.append({"username": username_, "nome": str(r["Nome"] or "").strip(),
                           "email": str(r["Email"] or "").strip(), "moduli": moduli_r,
-                          "admin_gruppo": bool(r["Gruppo"]), "attivo": bool(r["Attivo"])})
+                          "admin_gruppo": bool(r["Gruppo"]), "attivo": bool(r["Attivo"]), "postit": bool(r["Post-it"])})
     for err in errori:
         st.error(err)
     c_info, c_btn = st.columns([3, 1], vertical_alignment="center")

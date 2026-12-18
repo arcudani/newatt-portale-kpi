@@ -22,6 +22,8 @@ import registro_moduli as rm
 import ui_home
 import utenti
 
+dp.senza_postit()
+
 # (admin_gruppo, modulo, ruolo, societa) come li restituisce la query di auth._profilo
 DB = {"Solo_kpi": [(False, "kpi", "lettore", ["gazel"])],
       "Solo_credito": [(False, "credito", "admin", [])],
@@ -284,9 +286,11 @@ def test_scrittura_profili():
     assert not any("password" in s.lower() for s, _ in c.log), "l'utente nasce senza password"
     # modifica: i moduli tolti si cancellano
     c = _Conn()
-    m = {"username": "Mario", "nome": "M", "email": "", "moduli": kpi, "admin_gruppo": False, "attivo": True}
+    m = {"username": "Mario", "nome": "M", "email": "", "moduli": kpi, "admin_gruppo": False, "attivo": True,
+         "postit": True}
     _con(c, lambda: utenti.aggiorna_utenti([m]))
     assert ("Mario", ["kpi"]) in [p for s, p in c.log if s.startswith("DELETE FROM public.kpi_utenti_moduli")]
+    assert ("M", "", False, True, True, "Mario") in [p for s, p in c.log if "postit = %s" in s]
     # elenco vuoto di società = errore, mai «tutto il gruppo»
     for cattivi in ({"kpi": {"ruolo": "lettore", "societa": []}}, {"kpi": {"ruolo": "capo", "societa": ["gazel"]}},
                     {"paghe": {"ruolo": "lettore", "societa": ["gazel"]}},

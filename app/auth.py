@@ -175,6 +175,23 @@ def moduli(username: str) -> list[str]:
     return [c for c in mp.CODICI if p and c in p["moduli"]]
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _postit(username: str) -> bool:
+    rows = db.query("SELECT postit FROM public.kpi_utenti WHERE lower(username) = lower(%s) AND attivo",
+                    (username,), base=BASE)
+    return bool(rows and rows[0][0])
+
+
+def puo_postit(username: str) -> bool:
+    """Può scrivere post-it nei moduli e per le società che vede. Serve solo a
+    mostrare i comandi: il permesso si riverifica nel DB a ogni scrittura
+    (postit_dati). Se il DB non risponde: no."""
+    try:
+        return bool(username) and _postit(username)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def admin_gruppo(username: str) -> bool:
     """Può gestire utenti e accessi (fuori dai moduli)."""
     p = _profilo(username)

@@ -26,6 +26,8 @@ import kpi_obiettivi as ko
 import registro_moduli
 import ui_kpi
 
+dp.senza_postit()
+
 
 def _errore(contenuto: bytes, nome: str = "prova.xlsx") -> str:
     try:
@@ -335,7 +337,8 @@ def test_insoluto_per_anzianita():
                                             ("60–90 gg", "25,8%"), ("Oltre 90 gg", "51,6%")], voci
     assert round(sum(v[2] for v in voci), 9) == 1.0, "le quote sommano a 100%"
     assert all(v[3] is None for v in voci), "un solo Aging: nessuna variazione"
-    assert vm["ripartizione"]["sotto"] == "Aging al 03/11/2026"
+    assert vm["ripartizione"]["sotto"] == "Solo clienti attivi 16 k€ · Aging al 03/11/2026", vm["ripartizione"]["sotto"]
+    assert any("soli clienti attivi" in n for n in vm["note"]), "senza i cessati lo si dice"
     html = branding.riquadro_kpi(vm)
     assert "class='mg-rip'" in html and "Insoluto per anzianità" in html and "Oltre 90 gg<b>51,6%</b>" in html
     # senza report Credito: il riquadro dice da dove arriverà il dettaglio
@@ -343,6 +346,22 @@ def test_insoluto_per_anzianita():
     ui_kpi.anzianita_insoluto(senza, None, 2026, 10)
     assert "ripartizione" not in senza and any("report Credito di ottobre 2026" in n for n in senza["note"])
     assert "mg-rip'" not in branding.riquadro_kpi(senza)
+    # con i clienti cessati: le quote sono sul TOTALE (attivi + cessati)
+    tot = ui_kpi.modello(t["INSOLUTO"], ott, {}, [])
+    rip_tot = credito_dati.scegli_ripartizione(dp.aging_prova(2026, 10, cessati=dp.AGING_CESSATI), 2026, 10)
+    ui_kpi.anzianita_insoluto(tot, rip_tot, 2026, 10)
+    assert [(n, x) for n, x, *_ in tot["ripartizione"]["voci"]] == [
+        ("Entro 30 gg", "10,0%"), ("30–60 gg", "5,0%"), ("60–90 gg", "10,0%"), ("Oltre 90 gg", "75,0%")]
+    assert tot["ripartizione"]["sotto"] == "Scaduto totale 40 k€ · Aging al 03/11/2026"
+    assert not any("clienti attivi" in n for n in tot["note"])
+    # una fascia negativa: importi al posto delle percentuali, senza barra, e il perché
+    neg = ui_kpi.modello(t["INSOLUTO"], ott, {}, [])
+    rip_neg = credito_dati.scegli_ripartizione(
+        dp.aging_prova(2026, 10, (3_000, -5_000, 4_000, 0, 0, 9_000), cessati=dp.AGING_CESSATI), 2026, 10)
+    ui_kpi.anzianita_insoluto(neg, rip_neg, 2026, 10)
+    html = branding.riquadro_kpi(neg)
+    assert "mg-rip-bar'" not in html and "30–60 gg<b>-3.500 €</b>" in html.replace("−", "-"), html
+    assert any("negativo nella fascia 30–60 gg" in n for n in neg["note"]) and "%</b>" not in html.split("mg-rip")[1]
     # dato dell'insoluto mancante: niente ripartizione né nota
     vuoto = ui_kpi.modello(t["INSOLUTO"], {}, {}, [])
     ui_kpi.anzianita_insoluto(vuoto, rip, 2026, 10)
@@ -350,6 +369,8 @@ def test_insoluto_per_anzianita():
     # pagine: Livello I con e senza Aging, mai negli altri riquadri né nel Livello II
     con = _testo(_portale("moduli/kpi_gazel.py", aging=dp.aging_prova(2026, 10)))
     assert con.count("class='mg-rip'") == 1 and "Aging al 03/11/2026" in con and "51,6%" in con
+    con = _testo(_portale("moduli/kpi_gazel.py", aging=dp.aging_prova(2026, 10, cessati=dp.AGING_CESSATI)))
+    assert "Scaduto totale 40 k€" in con and "75,0%" in con, "nei KPI il totale, non i soli attivi"
     prima = _testo(_portale("moduli/kpi_gazel.py", aging=dp.aging_prova(2026, 9, data_rif="2026-10-02")))
     assert prima.count("class='mg-rip'") == 1 and "Aging al 02/10/2026" in prima, "vale il mese prima"
     senza = _testo(_portale("moduli/kpi_gazel.py"))

@@ -23,6 +23,8 @@ import kpi_dati
 import kpi_import as ki
 import registro_moduli
 
+dp.senza_postit()
+
 VENDITE = [["PRODUZIONE MENSILE"], [], ["POD ENTRATI IN FORNITURA NEL MESE", 5], ["PDP CARICATI", 12], [],
            ["AGENTI", "EE", "GAS", "KO"], ["Agente Uno", 4, 3, 0], ["=2+3", 2, 3, 1],
            ["TOTALE", 6, 6, 1]]

@@ -17,6 +17,8 @@ import config
 import dati_prova as dp
 import registro_moduli
 
+dp.senza_postit()
+
 
 def test_registro():
     codici = set(registro_moduli.PER_CODICE)

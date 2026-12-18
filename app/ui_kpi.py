@@ -33,6 +33,8 @@ import kpi_catalogo as kc
 import kpi_dati
 import kpi_obiettivi as ko
 import registro_moduli
+import ui_postit
+from postit_dati import Chiave
 
 MESI_IT = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto",
            "settembre", "ottobre", "novembre", "dicembre"]
@@ -254,11 +256,12 @@ def PER_UNITA(codice: str) -> str:
 
 
 def anzianita_insoluto(vm: dict, rip: Optional[dict], anno: int, mese: int) -> None:
-    """Completa il riquadro «% Insoluto» con la ripartizione dello scaduto per
-    anzianità (entro 30, 30–60, 60–90, oltre 90 giorni: somma 100%), presa
-    dall'Aging del report Credito dello stesso mese (credito_dati.
-    ripartizione_scaduto). Senza quel report resta una nota che dice da dove
-    arriverà il dettaglio."""
+    """Completa il riquadro «% Insoluto» con la ripartizione dello scaduto
+    TOTALE (clienti attivi + cessati) per anzianità (entro 30, 30–60, 60–90,
+    oltre 90 giorni: somma 100%), presa dall'Aging del report Credito dello
+    stesso mese (credito_dati.ripartizione_scaduto). Con una fascia negativa le
+    quote non hanno senso: si mostrano gli importi. Senza quel report resta una
+    nota che dice da dove arriverà il dettaglio."""
     if vm.get("valore") is None:
         return
     if not rip:
@@ -268,6 +271,19 @@ def anzianita_insoluto(vm: dict, rip: Optional[dict], anno: int, mese: int) -> N
     data = rip.get("data_rif")
     sotto = (f"Aging al {data:%d/%m/%Y}" if data is not None
              else f"Aging del report di {mese_lungo(rip['anno'], rip['mese'])}")
+    sotto = (f"Scaduto totale {fmt.eur_compatto(rip['totale'])}" if rip["completo"]
+             else f"Solo clienti attivi {fmt.eur_compatto(rip['totale'])}") + f" · {sotto}"
+    if not rip["completo"]:
+        vm["note"].append("Scaduto dei soli clienti attivi: per il totale con i cessati ricarica il file "
+                          "«KPI CREDITO» di quel mese.")
+    if not rip["quote"]:
+        negative = [nome for nome, x in rip["importi"] if x < 0]
+        vm["ripartizione"] = {"titolo": "Insoluto per anzianità", "sotto": sotto,
+                              "voci": [(nome, _testo_valore(x, "€"), 0.0) for nome, x in rip["importi"]]}
+        vm["note"].append("Importi al posto delle percentuali: nel file lo scaduto è negativo nella fascia "
+                          + " e ".join(negative) + "." if negative else "Importi al posto delle percentuali: "
+                          "lo scaduto totale non è positivo.")
+        return
     prima = rip.get("prima") or {}
     prima_q = dict(prima.get("quote") or [])
     voci = []
@@ -361,10 +377,15 @@ def _serie(df: pd.DataFrame, t: kc.Tessera, anno: int, fino_a: int,
 # =============================================================================
 
 def _riquadro(chiave: str, vm: dict, dest: Optional[registro_moduli.Modulo] = None) -> None:
+    ch = vm.get("chiave_postit")
+    if ch:
+        vm["postit"] = ui_postit.voci(ch)
     with st.container(key=f"kpi_{chiave}"):
         st.markdown(branding.riquadro_kpi(vm), unsafe_allow_html=True)
         if dest is not None:
             st.page_link(dest.file, label=f"Apri {kc.SOCIETA.get(dest.societa, '')} · {dest.titolo}")
+        if ch:
+            ui_postit.pulsante(ch)
 
 
 # Logo a colori di ogni società (file in assets/, altezza nel riquadro bianco)
@@ -479,6 +500,8 @@ def pagina_societa(societa: str, livello: int = 1) -> None:
     if "INSOLUTO" in modelli:
         anzianita_insoluto(modelli["INSOLUTO"], credito_dati.ripartizione_scaduto(societa, anno, mese),
                            anno, mese)
+    for codice, vm in modelli.items():
+        vm["chiave_postit"] = Chiave("kpi", societa, codice, anno, mese, vm["nome"])
     conteggi: dict[str, int] = {}
     for vm in modelli.values():
         conteggi[vm["stato"]] = conteggi.get(vm["stato"], 0) + 1
@@ -587,9 +610,10 @@ def panoramica(perimetro: list[str]) -> None:
             t = kc.PER_TESSERA[codice]
             if codice in AFFIANCO_PANORAMICA:
                 t = dataclasses.replace(t, affianco=AFFIANCO_PANORAMICA[codice])
-            voci.append((f"G_{societa}_{codice}",
-                         modello(t, attuale, precedente, _serie(df, t, anno, mese),
-                                 obiettivo=obiettivi.get(codice), prima_ancora=prima_ancora),
+            vm = modello(t, attuale, precedente, _serie(df, t, anno, mese),
+                         obiettivo=obiettivi.get(codice), prima_ancora=prima_ancora)
+            vm["chiave_postit"] = Chiave("kpi", societa, codice, anno, mese, vm["nome"])
+            voci.append((f"G_{societa}_{codice}", vm,
                          registro_moduli.PER_SOCIETA_LIVELLO[(societa, t.livello)]))
         _fascia(f"G_{societa}", nome, i, voci, f"report {mese_lungo(anno, mese)}",
                 logo=_logo_societa(societa))

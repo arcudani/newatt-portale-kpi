@@ -356,6 +356,10 @@ MIGLIORA_CSS = """
     div[class*="st-key-kpi_"] [data-testid="stPageLink"] a { opacity:0; border-radius:12px; }
     div[class*="st-key-kpi_"] [data-testid="stPageLink"] a:focus-visible { opacity:1;
         outline:2px solid var(--mg-teal); outline-offset:2px; background:transparent; }
+    /* pulsante «Post-it» sotto il riquadro: sopra il collegamento disteso */
+    div[class*="st-key-kpi_"] [data-testid="stElementContainer"]:has([data-testid="stButton"]) {
+        position:relative; z-index:7; flex:0 0 auto; }
+    [class*="st-key-postit_"] button p { font-size:13px !important; font-weight:600 !important; }
     div[class*="st-key-kpi_"]:hover .mg-k { border-color:var(--mg-azzurro); }
 
     /* === Stato vuoto (società senza report) === */
@@ -376,6 +380,34 @@ MIGLIORA_CSS = """
     .mg-bar-track { height:8px; background:var(--mg-track); border-radius:999px; overflow:hidden; }
     .mg-bar-fill { height:100%; border-radius:999px; background:var(--c,#5a6389); }
     .mg-bar-delta { font-size:12px; font-weight:700; white-space:nowrap; }
+
+    /* === Aging: totale per fascia con clienti attivi e cessati come dettaglio === */
+    .mg-ag-w { overflow-x:auto; }
+    .mg-ag { width:100%; border-collapse:collapse; font-size:14px; line-height:20px;
+        font-variant-numeric:tabular-nums; color:var(--mg-ink); }
+    .mg-ag th, .mg-ag td { padding:8px 10px; text-align:right; white-space:nowrap; border:0;
+        border-bottom:1px solid var(--mg-line); vertical-align:middle; }
+    .mg-ag th:first-child { text-align:left; font-weight:600; }
+    .mg-ag thead th { font-size:12px; line-height:16px; font-weight:700; color:var(--mg-mut); }
+    .mg-ag thead th i { display:inline-block; width:10px; height:10px; border-radius:3px; background:var(--c);
+        margin-right:6px; vertical-align:-1px; }
+    .mg-ag td { color:var(--mg-mut); }
+    .mg-ag td.t b { font-weight:700; color:var(--mg-ink); }
+    .mg-ag td.t small { display:inline-block; min-width:52px; font-size:12.5px; }
+    .mg-ag td.b { width:34%; min-width:120px; }
+    .mg-ag td.b div { display:flex; gap:2px; height:10px; border-radius:4px; overflow:hidden; background:var(--mg-track); }
+    .mg-ag td.b i { display:block; min-width:2px; background:var(--c); }
+    .mg-ag tr.tot th, .mg-ag tr.tot td { background:var(--mg-surface); font-weight:700; color:var(--mg-ink); }
+    .mg-ag tr.tot td.t b { font-size:18px; }
+    @media (max-width: 700px) { .mg-ag .b { display:none; } .mg-ag th, .mg-ag td { padding:8px 6px; } }
+    .mg-ag tr:last-child th, .mg-ag tr:last-child td { border-bottom:0; }
+
+    /* === Post-it sui KPI === */
+    .mg-post { display:flex; flex-direction:column; gap:6px; }
+    .mg-post div { background:#fff6d1; border-left:3px solid #f5c400; border-radius:4px; padding:7px 10px;
+        font-size:13px; line-height:18px; color:var(--mg-ink); overflow-wrap:anywhere; text-align:left; }
+    div[class*="st-key-panel_"] .mg-post { margin:4px 0 14px; }
+    .mg-post small { display:block; font-size:11px; line-height:15px; color:#6b5300; margin-top:2px; }
 
     /* === Pannelli e tabelle: card su bordo line, senza ombra === */
     div[class*="st-key-panel_"] { background:#fff !important; border:1px solid var(--mg-line) !important;
@@ -838,7 +870,7 @@ def ripartizione(r: dict) -> str:
     con_delta = any(v[3] for v in voci)
     passo = (len(SCALA_FASCE) - 1) / max(len(voci) - 1, 1)
     colori = [SCALA_FASCE[round(i * passo)] for i in range(len(voci))]
-    segmenti = "".join(
+    segmenti = "".join(          # quote tutte a zero (importi senza quota): niente barra
         f"<i style='flex:{max(float(q), 0) * 100:.1f} 1 0;--c:{c}' "
         f"title='{escape(f'{nome}: {testo}', quote=True)}'></i>"
         for (nome, testo, q, _), c in zip(voci, colori) if q and q > 0)
@@ -847,9 +879,17 @@ def ripartizione(r: dict) -> str:
                        for (nome, testo, _, d), c in zip(voci, colori))
     descrizione = "; ".join(f"{nome} {testo}" for nome, testo, *_ in voci)
     sotto = f"<span>{escape(r['sotto'])}</span>" if r.get("sotto") else ""
-    return (f"<div class='mg-rip'><div class='mg-rip-t'><b>{escape(r.get('titolo') or '')}</b>{sotto}</div>"
-            f"<div class='mg-rip-bar' role='img' aria-label='{escape(descrizione, quote=True)}'>{segmenti}</div>"
+    barra = (f"<div class='mg-rip-bar' role='img' aria-label='{escape(descrizione, quote=True)}'>{segmenti}</div>"
+             if segmenti else "")
+    return (f"<div class='mg-rip'><div class='mg-rip-t'><b>{escape(r.get('titolo') or '')}</b>{sotto}</div>{barra}"
             f"<div class='mg-rip-leg{' una' if con_delta else ''}'>{legenda_}</div></div>")
+
+
+def postit(voci: list[tuple[str, str]]) -> str:
+    """Foglietti gialli con il commento e la firma («Nome · 17/12/2026»)."""
+    return "<div class='mg-post'>" + "".join(
+        "<div>" + "<br>".join(escape(r) for r in testo.splitlines())
+        + f"<small>{escape(firma)}</small></div>" for testo, firma in voci) + "</div>" if voci else ""
 
 
 def riquadro_kpi(vm: dict) -> str:
@@ -899,6 +939,8 @@ def riquadro_kpi(vm: dict) -> str:
     corpo.append(f"<span class='mg-k-rif'>Rif. <b>{escape(vm.get('rif') or 'da definire')}</b></span>")
     for nota in vm.get("note") or []:
         corpo.append(f"<span class='mg-k-note'>{escape(nota)}</span>")
+    if vm.get("postit"):             # [(testo, firma)] dei post-it di questo KPI
+        corpo.append(postit(vm["postit"]))
     corpo.append(f"<div class='mg-k-foot'><span class='mg-k-owner'>{escape(vm.get('owner') or '')}</span>"
                  f"<span class='mg-k-code'>{escape(vm.get('codice') or '—')}</span></div>")
     classe = "mg-k pend" if st_ == "pend" else "mg-k"
@@ -1026,6 +1068,35 @@ def barre(righe: list[dict], colore: str = C_BP) -> str:
             f"<div class='mg-bar-track'><div class='mg-bar-fill' style='width:{quota:.1f}%;"
             f"--c:{r.get('colore', colore)}'></div></div></div>")
     return f"<div class='mg-bars'>{''.join(out)}</div>"
+
+
+# Clienti attivi e cessati nell'Aging: due passi della stessa scala blu, con il
+# nome nell'intestazione della colonna (il colore non porta da solo l'informazione).
+C_ATTIVI, C_CESSATI = "#354697", "#9BA5DA"
+
+
+def tabella_aging(righe: list[dict], completo: bool = True) -> str:
+    """Scaduto per fascia: il totale e, come dettaglio, clienti attivi e cessati.
+    righe = [{nome, totale, quota, attivi, cessati, forte, barre?: [att, ces],
+    delta?, tono?}]. Senza i cessati (completo=False) resta una colonna sola."""
+    corpo = []
+    for r in righe:
+        delta = variazione_riga(r["delta"], r.get("tono", "neutro"), "rispetto al report del mese prima"
+                                ) if r.get("delta") else ""
+        barra = "".join(f"<i style='width:{q * 100:.1f}%;--c:{c}'></i>"
+                        for q, c in zip(r.get("barre") or (), (C_ATTIVI, C_CESSATI)) if q > 0)
+        # nella riga del totale lo spazio della quota resta vuoto: le cifre restano incolonnate
+        quota = f"<small>{'' if r.get('forte') else escape(r['quota'])}</small>" if r.get("quota") else ""
+        corpo.append(
+            f"<tr{' class=tot' if r.get('forte') else ''}><th scope='row'>{escape(r['nome'])}</th>"
+            f"<td class='t'>{delta}<b>{escape(r['totale'])}</b>{quota}</td>"
+            f"<td class='b'>{f'<div>{barra}</div>' if not r.get('forte') else ''}</td>"
+            + (f"<td>{escape(r['attivi'])}</td><td>{escape(r['cessati'])}</td>" if completo else "") + "</tr>")
+    testa = ("<th>Fascia</th><th>" + ("Scaduto totale" if completo else "Scaduto clienti attivi") + "</th><th class='b'></th>"
+             + (f"<th><i style='--c:{C_ATTIVI}'></i>di cui clienti attivi</th>"
+                f"<th><i style='--c:{C_CESSATI}'></i>di cui clienti cessati</th>" if completo else ""))
+    return (f"<div class='mg-ag-w'><table class='mg-ag'><thead><tr>{testa}</tr></thead>"
+            f"<tbody>{''.join(corpo)}</tbody></table></div>")
 
 
 def pannello_in_arrivo(icona: str, titolo: str, descrizione: str,

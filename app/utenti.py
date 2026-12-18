@@ -206,7 +206,7 @@ def stato_accesso(ha_password: bool, invito: Optional[dict], adesso: Optional[dt
 def elenco() -> list[dict]:
     """Utenti con l'ultimo invito (dict per riga)."""
     return db.query_dict(
-        "SELECT u.username, u.nome, u.email, u.admin_gruppo, u.attivo, "
+        "SELECT u.username, u.nome, u.email, u.admin_gruppo, u.attivo, u.postit, "
         "coalesce((SELECT json_object_agg(m.modulo, json_build_object('ruolo', m.ruolo, 'societa', m.societa)) "
         "FROM public.kpi_utenti_moduli m WHERE m.username = u.username), '{}'::json) AS moduli, "
         "u.password_hash IS NOT NULL AS ha_password, u.created_at, "
@@ -242,15 +242,16 @@ def _scrivi_moduli(conn, username: str, moduli: dict) -> None:
                      (username, c, acc["ruolo"], normalizza_societa(acc["societa"])))
 
 
-def crea_utente(username: str, nome: str, email: str, moduli: dict, admin_gruppo: bool, creato_da: str
-                ) -> tuple[str, dt.datetime]:
+def crea_utente(username: str, nome: str, email: str, moduli: dict, admin_gruppo: bool, creato_da: str,
+                postit: bool = False) -> tuple[str, dt.datetime]:
     """Crea l'utente (senza password), i suoi accessi e il suo invito, in una
     transazione. Ritorna (token, scadenza)."""
     u = username.strip()
     with db.connect(base=BASE) as conn:
         with conn.transaction():
-            conn.execute("INSERT INTO public.kpi_utenti (username, nome, email, admin_gruppo, attivo) "
-                         "VALUES (%s, %s, %s, %s, true)", (u, nome.strip(), email.strip(), bool(admin_gruppo)))
+            conn.execute("INSERT INTO public.kpi_utenti (username, nome, email, admin_gruppo, attivo, postit) "
+                         "VALUES (%s, %s, %s, %s, true, %s)",
+                         (u, nome.strip(), email.strip(), bool(admin_gruppo), bool(postit)))
             _scrivi_moduli(conn, u, moduli)
             return _inserisci_invito(conn, u, creato_da)
 
@@ -269,14 +270,16 @@ def segna_email_inviata(token: str) -> None:
 
 
 def aggiorna_utenti(modifiche: list[dict]) -> None:
-    """modifiche = [{username, nome, email, moduli, admin_gruppo, attivo}], una
+    """modifiche = [{username, nome, email, moduli, admin_gruppo, attivo, postit}], una
     transazione. Deve restare almeno un amministratore di gruppo attivo."""
     with db.connect(base=BASE) as conn:
         with conn.transaction():
             for m in modifiche:
-                conn.execute("UPDATE public.kpi_utenti SET nome = %s, email = %s, admin_gruppo = %s, attivo = %s "
+                conn.execute("UPDATE public.kpi_utenti SET nome = %s, email = %s, admin_gruppo = %s, attivo = %s, "
+                             "postit = %s "
                              "WHERE username = %s",
-                             (m["nome"], m["email"], bool(m["admin_gruppo"]), bool(m["attivo"]), m["username"]))
+                             (m["nome"], m["email"], bool(m["admin_gruppo"]), bool(m["attivo"]), bool(m["postit"]),
+                              m["username"]))
                 _scrivi_moduli(conn, m["username"], m["moduli"])
             n = conn.execute("SELECT count(*) AS n FROM public.kpi_utenti WHERE admin_gruppo AND attivo").fetchone()["n"]
             if not n:

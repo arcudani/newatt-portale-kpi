@@ -88,15 +88,31 @@ def caricamenti_prova(societa: str = "gazel") -> pd.DataFrame:
 
 # ------------------------------------------------------------ KPI CREDITO -----
 
-def aging_prova(anno: int = 2026, mese: int = 10, fasce: tuple = (3_000, 500, 4_000, 3_000, 2_000, 3_000),
-                data_rif="2026-11-03") -> pd.DataFrame:
+NOMI_FASCE = ["30 gg", "30-60 gg", "60-90 gg", "90-120 gg", "120-365 gg", "oltre 365 gg"]
+AGING_ATTIVI = (3_000, 500, 4_000, 3_000, 2_000, 3_000)          # = foglio Aging del workbook: 15.500
+AGING_CESSATI = (1_000, 1_500, 0, 2_000, 5_000, 15_000)          # 24.500: totale 40.000
+
+
+def senza_postit() -> None:
+    """Per le prove delle pagine: nessun post-it e nessuno abilitato (mai il DB)."""
+    import auth
+    import postit_dati
+    auth.puo_postit = lambda u: False
+    postit_dati.carica = lambda modulo, societa: []
+
+
+def aging_prova(anno: int = 2026, mese: int = 10, fasce: tuple = AGING_ATTIVI, data_rif="2026-11-03",
+                cessati: Optional[tuple] = None) -> pd.DataFrame:
     """Come credito_dati.carica_aging: i totali FITTIZI dell'Aging di un mese
-    (stessi importi del workbook_credito: totale 15.500)."""
-    nomi = ["30 gg", "30-60 gg", "60-90 gg", "90-120 gg", "120-365 gg", "oltre 365 gg"]
-    righe = [*zip(nomi, fasce), ("Scaduto Attuale", sum(fasce)), ("Scaduto da più di 60 gg", sum(fasce[2:])),
+    (stessi importi del workbook_credito: 15.500 gli attivi). cessati = anche la
+    tabella per clienti attivi e cessati (AGING MIGRATION RATE)."""
+    righe = [*zip(NOMI_FASCE, fasce), ("Scaduto Attuale", sum(fasce)), ("Scaduto da più di 60 gg", sum(fasce[2:])),
              ("Clienti con scaduto", 2.0), ("Clienti con piano di rientro", 1.0)]
-    return pd.DataFrame([{"anno": anno, "mese": mese, "data_rif": pd.Timestamp(data_rif), "colonna": c,
-                          "valore": float(v)} for c, v in righe])
+    righe = [("totali", c, v) for c, v in righe]
+    for blocco, importi in (("attivi", fasce), ("cessati", cessati)) if cessati else ():
+        righe += [(blocco, "Scaduto Attuale", sum(importi)), *((blocco, n, v) for n, v in zip(NOMI_FASCE, importi))]
+    return pd.DataFrame([{"anno": anno, "mese": mese, "data_rif": pd.Timestamp(data_rif), "blocco": b,
+                          "colonna": c, "valore": float(v)} for b, c, v in righe])
 
 
 def valori_credito_prova() -> dict:
@@ -134,14 +150,17 @@ NOTA_FINTA = "Cliente Finto Srl ha chiesto la rateizzazione"     # colonna NOTE:
 def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] = None,
                      togli: tuple = (), aging: str = "Aging 02.12", data_file=None, agenzie: bool = True,
                      diffide: str = "mesi", testa_agenzie: str = "AGENZIE",
-                     colonna_60: str = "Scaduto da più di 60 gg") -> bytes:
+                     colonna_60: str = "Scaduto da più di 60 gg",
+                     migrazione: Optional[dict] = None) -> bytes:
     """Excel «KPI CREDITO» fittizio con la grammatica del file vero (formato
     dell'11/12/2026): DASHBOARD (etichetta, riga di descrizione, riga
     «Percentuale / Importo», poi valore e importo, sotto lo «originariamente
     scaduto» dei recovery rate; colonna NOTE con il nome di un cliente),
     DIFFIDE E SOSPENSIONI (diffide="mesi": blocchi per mese come Gazel;
     "periodo": blocco unico con il periodo come LifeGate), PERFORMANCE
-    AGENZIE a blocchi affiancati, Aging per cliente e il foglio INSOLUTO SU
+    AGENZIE a blocchi affiancati, in fondo al DASHBOARD la tabella AGING
+    MIGRATION RATE (migrazione = {"ATTIVI"|"CESSATI": [(data, fasce)]}, {} =
+    senza tabella), Aging per cliente e il foglio INSOLUTO SU
     PORTAFOGLIO (che non va mai letto). togli = voci senza etichetta."""
     from datetime import date
 
@@ -183,6 +202,29 @@ def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] =
         ws.cell(r + 1, 1, v[f"SCADUTO_{anno}_PCT"])
         ws.cell(r + 1, 2, v[f"SCADUTO_{anno}_EUR"])
         r += 4
+    if migrazione is None:
+        prima, ultima = date(2026, 12, 1), date(2026, 12, 2)
+        migrazione = {"ATTIVI": [(prima, tuple(x * 2 for x in AGING_ATTIVI)), (ultima, AGING_ATTIVI)],
+                      "CESSATI": [(prima, tuple(x * 2 for x in AGING_CESSATI)), (ultima, AGING_CESSATI)]}
+    if migrazione:
+        ws.cell(r, 1, "AGING MIGRATION RATE")
+        r += 1
+    for blocco, date_ in migrazione.items():
+        ws.cell(r, 1, blocco)
+        ws.cell(r, 2, "Totale")
+        ws.cell(r, 5, "Fascia Scaduto")
+        for c, t in enumerate(["Data", "Scaduto Attuale", *NOMI_FASCE], start=1):
+            ws.cell(r + 1, c, t)
+        r += 2
+        for giorno, fasce_ in date_:
+            for c, x in enumerate([giorno, sum(fasce_), *fasce_, 999_999], start=1):    # numero vagante a destra
+                ws.cell(r, c, x)
+            r += 1
+        for c, x in enumerate(["Delta", *[-7] * 7], start=1):
+            ws.cell(r, c, x)
+        ws.cell(r + 1, 1, "TOTALE")
+        ws.cell(r + 1, 2, -7)
+        r += 4
 
     d = wb.create_sheet("DIFFIDE E SOSPENSIONI")
     if diffide == "mesi":
@@ -200,7 +242,9 @@ def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] =
                  ["Recuperato senza limiti di tempo", 6_000, v["SOSPENSIONE_PAG_PCT"]], [],
                  ["Piani di rientro Novembre", "Importo", "Numero"],
                  ["Rate del mese – totale importo", 9_000, 30],
-                 ["Rate del mese – pagato", 6_000, None, 0.6667])
+                 ["Rate del mese – pagato", 6_000, None, 0.6667],
+                 ["di cui rate pagate per intero", 5_000, 18],
+                 ["Rate non pagate", 3_000, 10])
     else:
         righe = (["Periodo di riferimento 1-11 a 1-12"],
                  ["Diffide", "Valore", "Numero", "Percentuale"],
@@ -208,7 +252,11 @@ def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] =
                  ["Recuperato entro 15 giorni dall'invio", 21_000, 90, v["MESSA_MORA_M1_PCT"]],
                  ["Sospensioni (SM1)"],
                  ["POD/PDR sospesi", 40],
-                 ["Pagato dopo la sospensione", 6_000, 20, v["SOSPENSIONE_PAG_PCT"]])
+                 ["Pagato dopo la sospensione", 6_000, 20, v["SOSPENSIONE_PAG_PCT"]],
+                 ["Piani di rientro (annullati esclusi)"],
+                 ["Piani di rientro attivi o chiusi", 50],
+                 ["Rate 01/11–01/12: importo da pagare (tutti i piani)", 8_000, 25],
+                 ["Rate 01/11–01/12: pagato (tutti i piani)", 2_000, 9, 0.25])
     for riga in righe:
         d.append(riga)
 
@@ -230,7 +278,7 @@ def workbook_credito(titolo: str = "KPI CREDITO GAZEL", valori: Optional[dict] =
                 a.cell(i, c, x)
 
     g = wb.create_sheet(aging)
-    fasce = ["30 gg", "30-60 gg", "60-90 gg", "90-120 gg", "120-365 gg", "oltre 365 gg"]
+    fasce = NOMI_FASCE
     g.append(["TOTALI", None, None, *[None] * 6, None, v["CASH_RISK_60"]])
     g.append(["Codice cliente", "Ragione sociale", "Piano di rientro", *fasce, "Scaduto Attuale", colonna_60])
     clienti = [("C001", "Cliente Finto Uno", "SI", 1_000, 500, 4_000, 0, 0, 0),

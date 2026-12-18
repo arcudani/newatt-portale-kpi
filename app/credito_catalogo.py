@@ -168,6 +168,10 @@ def _secondari() -> dict:
             out[v.base] = Voce(v.base, (), "€", v.rif, nome=f"{v.etichetta} · scaduto di partenza")
     out["PDR_ANNULLATI_N"] = Voce("PDR_ANNULLATI_N", (), "N.", nome="Piani di rientro annullati")
     out["PDR_N"] = Voce("PDR_N", (), "N.", nome="Piani di rientro nel periodo")
+    # dal foglio DIFFIDE E SOSPENSIONI (credito_import.piani_rientro), non dal DASHBOARD
+    out["PDR_DA_PAGARE_EUR"] = Voce("PDR_DA_PAGARE_EUR", (), "€", nome="Piani di rientro · rate da pagare")
+    out["PDR_PAGATO_EUR"] = Voce("PDR_PAGATO_EUR", (), "€", nome="Piani di rientro · rate pagate")
+    out["PDR_PAGATO_PCT"] = Voce("PDR_PAGATO_PCT", (), "%", nome="Piani di rientro · pagato su da pagare")
     return out
 
 
@@ -218,7 +222,9 @@ TESSERE: list[Tessera] = [
             (("Recuperato dall'inizio", "SC_REC_TOT_EUR"),),
             nota="Incassato nel mese sulle fatture insolute affidate"),
     Tessera("PDR_DEFAULT_PCT", "Business", "Piani di rientro in default", -1,
-            (("Piani annullati", "PDR_ANNULLATI_N"), ("Piani nel periodo", "PDR_N"))),
+            (("Piani annullati", "PDR_ANNULLATI_N"), ("Piani nel periodo", "PDR_N"),
+             ("Rate da pagare", "PDR_DA_PAGARE_EUR"), ("Rate pagate", "PDR_PAGATO_EUR"),
+             ("Pagato su da pagare", "PDR_PAGATO_PCT"))),
     Tessera("SDD_PCT", "Qualità base clienti", "Clienti con SDD", 1),
     Tessera("PUNTUALITA_PCT", "Qualità base clienti", "Puntualità di pagamento", 1,
             (("Importo pagato", "PUNTUALITA_EUR"),),
@@ -345,15 +351,44 @@ FASCE_INSOLUTO = [("Entro 30 gg", ("30GG",)), ("30–60 gg", ("3060GG",)), ("60�
                   ("Oltre 90 gg", ("90120GG", "120365GG", "OLTRE365GG"))]
 
 
+def importi_scaduto(fasce: dict) -> Optional[list[tuple[str, float]]]:
+    """Scaduto in euro nelle 4 fasce di FASCE_INSOLUTO, None se le fasce mancano."""
+    if not any(k in fasce for k, _ in FASCE_AGING):
+        return None
+    return [(nome, sum(float(fasce.get(k) or 0.0) for k in chiavi)) for nome, chiavi in FASCE_INSOLUTO]
+
+
+def parti_aging(righe) -> dict:
+    """Scaduto per anzianità di un report: totale = clienti attivi + cessati.
+    righe = [(blocco, colonna, importo)] dell'Aging salvate nel dettaglio:
+    blocco «totali» = foglio Aging (solo clienti attivi), «attivi» e «cessati»
+    = tabella «AGING MIGRATION RATE» del DASHBOARD.
+    -> {"totale", "attivi", "cessati": {intestazione normalizzata: importo},
+        "completo": bool}. Senza i cessati (report letti prima del 17/12/2026 o
+    tabella assente) completo = False e il totale è quello dei soli attivi."""
+    per: dict = {}
+    for blocco, colonna, valore in righe:
+        if valore is not None and valore == valore:
+            per.setdefault(blocco, {})[norm(colonna)] = float(valore)
+    foglio, cessati = per.get("totali", {}), per.get("cessati", {})
+    attivi = per.get("attivi") or foglio
+    if not attivi or not cessati:
+        return {"totale": foglio or attivi, "attivi": foglio or attivi, "cessati": {}, "completo": False}
+    chiavi = [k for k in ("SCADUTOATTUALE", *(k for k, _ in FASCE_AGING)) if k in attivi or k in cessati]
+    return {"totale": {k: attivi.get(k, 0.0) + cessati.get(k, 0.0) for k in chiavi},
+            "attivi": attivi, "cessati": cessati, "completo": True}
+
+
 def quote_scaduto(fasce: dict) -> Optional[list[tuple[str, float]]]:
     """Quote dello scaduto per anzianità dai totali dell'Aging.
     fasce = {intestazione normalizzata: importo}. Ritorna [(fascia, quota)]
     con le quote arrotondate al decimo di punto in modo che la somma sia
     ESATTAMENTE 100,0% (resti più grandi); None se le fasce mancano, il
     totale non è positivo o una fascia è negativa (ripartizione senza senso)."""
-    if not any(k in fasce for k, _ in FASCE_AGING):
+    per_fascia = importi_scaduto(fasce)
+    if per_fascia is None:
         return None
-    importi = [sum(float(fasce.get(k) or 0.0) for k in chiavi) for _, chiavi in FASCE_INSOLUTO]
+    importi = [x for _, x in per_fascia]
     totale = sum(importi)
     if totale <= 0 or any(x < 0 or x != x for x in importi):
         return None

@@ -25,6 +25,7 @@ config.bridge_streamlit_secrets()  # st.secrets -> os.environ (PRIMA di db/auth)
 import auth
 import branding
 import registro_moduli
+import ui_postit
 
 st.set_page_config(
     page_title="Portale NeWatt",
@@ -90,5 +91,8 @@ st.session_state["admin_gruppo"] = auth.admin_gruppo(utente_autenticato)
 
 if not _gia_autenticato:
     st.rerun()
+
+if not st.session_state.get("_pagina_piena"):
+    ui_postit.interruttore()        # «Modalità post-it», solo per chi è abilitato
 
 pg.run()
